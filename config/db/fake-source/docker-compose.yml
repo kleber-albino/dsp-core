@@ -1,0 +1,40 @@
+# Fake Brazil JDBC source (IBGE territorial meshes). Shared dsp_network with the DSP stack.
+# Entrypoint: dsp-core/scripts/fake-source/generate-fake-source.sh
+
+services:
+  dsp-source-fake-brasil:
+    image: dsp-source-fake-brasil:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dsp-source-fake-brasil
+    restart: unless-stopped
+    ports:
+      - "${FAKE_BRASIL_SOURCE_HOST_PORT:-20659}:5432"
+    environment:
+      POSTGRES_DB: ${FAKE_BRASIL_SOURCE_DB:-fake_brasil_source}
+      POSTGRES_USER: ${FAKE_BRASIL_SOURCE_USER:-fake_brasil}
+      POSTGRES_PASSWORD: ${FAKE_BRASIL_SOURCE_PASSWORD:-fake_brasil}
+    volumes:
+      - fake_brasil_source_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\"",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    networks:
+      - dsp_network
+
+networks:
+  dsp_network:
+    external: true
+    name: dsp_network
+
+volumes:
+  fake_brasil_source_data:
+    name: fake_brasil_source_data

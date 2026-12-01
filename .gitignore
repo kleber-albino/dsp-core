@@ -87,4 +87,5 @@ tests/*docker-compose.release.yml
 /config/db/gis_portugal/README.md
 scripts/__pycache__/
 tests/__pycache__/
+config/db/fake-source/cache/
 /config/db/geo_public_consultation/piloto_50/vw_dsp_paises_piloto_50.sql
