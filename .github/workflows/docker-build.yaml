@@ -1,12 +1,10 @@
 name: Build and Push DSP Docker Images
-
 # Centralized CI for the whole DSP stack (approach A).
 # dsp-core is the build orchestrator: it checks out the sibling repos into the
 # paths that docker-compose expects (../backend, etc.), builds every image
 # via `docker compose build` (which resolves additional_contexts such as backend_config and the
 # network:host GeoServer builds), then retags the local images and pushes them to
 # GHCR. Sibling repos do not need their own CI — the config lives here in core.
-
 on:
   push:
     branches:
@@ -19,29 +17,24 @@ on:
       - 'release/prd'
       - main
   workflow_dispatch:
-
 concurrency:
   group: dsp-docker-build-${{ github.ref }}
   cancel-in-progress: true
-
 env:
   REGISTRY: ghcr.io
-
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-
     steps:
       - name: Checkout core (this repo)
         uses: actions/checkout@v4
         with:
           path: core
-
       # Sibling repos must sit next to the core, as docker-compose expects
-      # (../backend, ../frontend, ../job-data-migration).
+      # (../backend, ../frontend, ../job-data-migration, ../job-geo-file-generation).
       - name: Checkout backend
         uses: actions/checkout@v4
         with:
@@ -49,7 +42,6 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
           token: ${{ secrets.DSP_SIBLING_REPOS_TOKEN }}
           path: backend
-
       - name: Checkout frontend
         uses: actions/checkout@v4
         with:
@@ -57,7 +49,6 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
           token: ${{ secrets.DSP_SIBLING_REPOS_TOKEN }}
           path: frontend
-
       - name: Checkout job-data-migration
         uses: actions/checkout@v4
         with:
@@ -65,11 +56,16 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
           token: ${{ secrets.DSP_SIBLING_REPOS_TOKEN }}
           path: job-data-migration
-
+      - name: Checkout job-geo-file-generation
+        uses: actions/checkout@v4
+        with:
+          repository: Rural-Environmental-Registry/dsp-job-geo-file-generation
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+          token: ${{ secrets.DSP_SIBLING_REPOS_TOKEN }}
+          path: job-geo-file-generation
       - name: Read version
         id: version
         run: echo "version=$(cat core/VERSION)" >> "$GITHUB_OUTPUT"
-
       - name: Set environment tag
         id: set-tag
         run: |
@@ -81,16 +77,21 @@ jobs:
             main)        echo "tag=${VERSION}" >> "$GITHUB_OUTPUT"; echo "latest=true" >> "$GITHUB_OUTPUT" ;;
             *)           echo "tag=${VERSION}-pr" >> "$GITHUB_OUTPUT" ;;
           esac
-
       - name: Set lowercase owner
         id: owner
         run: echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
-
       - name: Set up Docker Buildx (allow network.host for GeoServer builds)
         uses: docker/setup-buildx-action@v3
         with:
+          # Pin Buildx to 0.37.1. From 0.37.2 onward, Buildx hardened entitlement
+          # checks: when `docker compose build` delegates to bake, the network.host
+          # entitlement (needed by the GeoServer builds) must be granted per
+          # invocation (bake --allow=network.host), which compose cannot pass through,
+          # so the build fails with 'additional privileges requested: pass
+          # "--allow=network.host"'. 0.37.1 honors the daemon-level entitlement set
+          # via buildkitd-flags below. Revisit once compose can forward --allow.
+          version: v0.37.1
           buildkitd-flags: --allow-insecure-entitlement network.host
-
       - name: Log in to GHCR
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: docker/login-action@v3
@@ -98,16 +99,19 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       # Build every image with the compose orchestrator (resolves additional_contexts
       # and the network:host GeoServer builds). Includes the 'migration' profile so
       # the job image is built too. Produces local dsp-*:local images.
+      # The network.host entitlement is handled by the pinned Buildx + buildkitd-flags
+      # in the setup step above (see note there).
       - name: Build all DSP images (compose)
         working-directory: core
         run: |
           cp .env.example .env
           COMPOSE_BAKE=true docker compose --profile migration build
-
+          # Geo-file job (profile object-storage). Only this service: the bundled
+          # SeaweedFS (dsp-object-storage) is not built for the cluster.
+          COMPOSE_BAKE=true docker compose --profile object-storage build dsp-job-geo-file-generation
       # Retag the locally-built images to GHCR and push (only on push events).
       - name: Tag and push images to GHCR
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -115,7 +119,7 @@ jobs:
           OWNER="${{ steps.owner.outputs.owner }}"
           TAG="${{ steps.set-tag.outputs.tag }}"
           LATEST="${{ steps.set-tag.outputs.latest }}"
-          IMAGES="dsp-db dsp-geoserver-db dsp-backend dsp-frontend dsp-gateway dsp-geoserver-exhibition dsp-geoserver-download dsp-job-migration"
+          IMAGES="dsp-db dsp-geoserver-db dsp-backend dsp-frontend dsp-gateway dsp-geoserver-exhibition dsp-geoserver-download dsp-job-migration dsp-job-geo-file-generation"
           for img in $IMAGES; do
             SRC="${img}:local"
             DST="${REGISTRY}/${OWNER}/${img}:${TAG}"
@@ -128,7 +132,6 @@ jobs:
               docker push "$LT"
             fi
           done
-
       - name: Summary
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: |
@@ -136,4 +139,4 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Tag:** \`${{ steps.set-tag.outputs.tag }}\`  |  **Branch:** \`${{ github.ref_name }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Images: dsp-db, dsp-geoserver-db, dsp-backend, dsp-frontend, dsp-gateway, dsp-geoserver-exhibition, dsp-geoserver-download, dsp-job-migration" >> "$GITHUB_STEP_SUMMARY"
+          echo "Images: dsp-db, dsp-geoserver-db, dsp-backend, dsp-frontend, dsp-gateway, dsp-geoserver-exhibition, dsp-geoserver-download, dsp-job-migration, dsp-job-geo-file-generation" >> "$GITHUB_STEP_SUMMARY"
