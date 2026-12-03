@@ -90,7 +90,7 @@ Malhas carregadas:
 | `1m` | 1 000 000 |
 | `10m` | 10 000 000 |
 
-- **Geometria:** buffer (200–1 000 m) num ponto uniforme dentro do anel de 500 vértices de `config/db/seed/quickstart/01_territory_exhibition.sql`. O sorteio usa a caixa desse anel e descarta o ponto que cai fora. O círculo não é recortado na costa. Com `--complex-pct P`, essa fração (fixa pela semente) tenta um contorno em degraus: diâmetro 500 m–5 km, 0–6 espinhos, vértices pares entre 80 e `--complex-max-vertices` (padrão 900). Anel inválido volta a ser buffer, e só nesse caso o buffer é calculado.
+- **Geometria:** buffer (200–1 000 m) num ponto uniforme dentro do anel de 500 vértices de `config/db/seed/quickstart/01_territory_exhibition.sql`. O sorteio usa a caixa desse anel e descarta o ponto que cai fora. O círculo não é recortado na costa. Com `--complex-pct P`, essa fração (fixa pela semente) tenta um contorno em degraus: diâmetro 500 m–5 km, 0–6 espinhos, vértices pares entre 80 e `--complex-max-vertices` (padrão 900). Anel inválido volta a ser buffer, e só nesse caso o buffer é calculado. Com `--complex-templates N`, a carga desenha N moldes uma vez e desloca uma cópia até o centro de cada imóvel complexo.
 - **Exemplo:** `./scripts/fake-source/generate-fake-aoi.sh --count 15000 --complex-pct 10 --complex-max-vertices 360`
 - **PK:** `QK-000000012345`. As duas letras são sorteadas pela semente (A–Z). `cd_mun` é o sequencial em 7 dígitos, não um código IBGE. Com `--link-mun`, o centro do imóvel busca o município: `cd_mun` vira o código IBGE e as duas letras viram a sigla da UF. Centro fora de todos os municípios mantém o código sintético. A flag vem desligada.
 - **Exemplo com município:** `./scripts/fake-source/generate-fake-aoi.sh --count 15000 --link-mun`
@@ -100,7 +100,7 @@ Malhas carregadas:
 - **Índices:** `geom` (GiST), `cd_mun`, `status`, `dt_criacao`, `dt_atualizacao` (criados após a carga e, se pedida, após o vínculo com o município).
 - **Manifest:** `cache/run-manifest.json` (seed, contagens, duração e `timings_ms` de cada etapa). No fim o script imprime o tempo de helpers, truncate, carga, vínculo, índices e, dentro da carga, preparo do país, ponto, buffer e zigue-zague. Também projeta 100 mil, 1 milhão e 10 milhões com o mesmo percentual. Com `--link-mun`, grava `link_mun_count`.
 
-Variáveis: `FAKE_AOI_COUNT`, `FAKE_AOI_BATCH_SIZE`, `FAKE_AOI_GEOM_METHOD` (só `buffer`), `FAKE_SOURCE_SEED`, `FAKE_AOI_COMPLEX_PCT` (padrão 0), `FAKE_AOI_COMPLEX_MAX_VERTICES` (padrão 900), `FAKE_AOI_LINK_MUN` (padrão 0).
+Variáveis: `FAKE_AOI_COUNT`, `FAKE_AOI_BATCH_SIZE`, `FAKE_AOI_GEOM_METHOD` (só `buffer`), `FAKE_SOURCE_SEED`, `FAKE_AOI_COMPLEX_PCT` (padrão 0), `FAKE_AOI_COMPLEX_MAX_VERTICES` (padrão 900), `FAKE_AOI_COMPLEX_TEMPLATES` (padrão 0), `FAKE_AOI_LINK_MUN` (padrão 0).
 
 O manifest também grava `complex_count`, `complex_fallback_count` e `buffer_count`. A contagem por tipo fica em `geo_sample.aoi_load_stats`.
 

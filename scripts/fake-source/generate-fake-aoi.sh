@@ -5,6 +5,7 @@
 # --link-mun rewrites cd_mun and the UF letters from the municipality that contains the centroid.
 # nm_imovel is terra + bird + adjective + color + two digits, seeded. Repeats are allowed.
 # status is a seeded label: 70% ATIVO, 15% PENDENTE, 10% SUSPENSO, 5% CANCELADO.
+# --complex-templates N builds N complex molds and moves a copy to each property center.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +19,7 @@ GEOM_METHOD="${FAKE_AOI_GEOM_METHOD:-buffer}"
 COMPLEX_PCT="${FAKE_AOI_COMPLEX_PCT:-0}"
 COMPLEX_MAX_VERTICES="${FAKE_AOI_COMPLEX_MAX_VERTICES:-900}"
 LINK_MUN="${FAKE_AOI_LINK_MUN:-0}"
+COMPLEX_TEMPLATES="${FAKE_AOI_COMPLEX_TEMPLATES:-0}"
 MANIFEST="$CACHE_DIR/run-manifest.json"
 
 info() { echo "[INFO] $*"; }
@@ -41,17 +43,18 @@ mark_stage() {
 usage() {
   cat <<EOF
 Usage: $(basename "$0") [--count N] [--preset 100k|1m|10m] [--seed S] [--batch-size N]
-       [--complex-pct P] [--complex-max-vertices N] [--link-mun]
+       [--complex-pct P] [--complex-max-vertices N] [--complex-templates N] [--link-mun]
 
 Loads geo.limite_imovel. P percent of rows (seeded) try a zigzag polygon;
 the rest stay buffer. Invalid zigzag rows fall back to buffer.
+--complex-templates N builds N molds once and copies one to each complex property.
 --link-mun assigns each property to the municipality that contains its centroid.
 Requires territorio (generate-fake-source.sh) and a running $CONTAINER_NAME.
 
 Environment:
   FAKE_AOI_COUNT, FAKE_AOI_BATCH_SIZE, FAKE_AOI_GEOM_METHOD, FAKE_SOURCE_SEED
   FAKE_AOI_COMPLEX_PCT (default 0), FAKE_AOI_COMPLEX_MAX_VERTICES (default 900)
-  FAKE_AOI_LINK_MUN (default 0)
+  FAKE_AOI_COMPLEX_TEMPLATES (default 0), FAKE_AOI_LINK_MUN (default 0)
 EOF
 }
 
@@ -75,6 +78,7 @@ while [[ $# -gt 0 ]]; do
     --batch-size) BATCH_SIZE="$2"; shift 2 ;;
     --complex-pct) COMPLEX_PCT="$2"; shift 2 ;;
     --complex-max-vertices) COMPLEX_MAX_VERTICES="$2"; shift 2 ;;
+    --complex-templates) COMPLEX_TEMPLATES="$2"; shift 2 ;;
     --link-mun) LINK_MUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) fail "Unknown argument: $1" ;;
@@ -89,6 +93,7 @@ awk -v p="$COMPLEX_PCT" 'BEGIN { exit !(p+0 >= 0 && p+0 <= 100) }' \
   || fail "--complex-pct must be between 0 and 100"
 [[ "$GEOM_METHOD" == "buffer" ]] || fail "Only FAKE_AOI_GEOM_METHOD=buffer is implemented"
 [[ "$LINK_MUN" == 0 || "$LINK_MUN" == 1 ]] || fail "FAKE_AOI_LINK_MUN must be 0 or 1"
+[[ "$COMPLEX_TEMPLATES" =~ ^[0-9]+$ ]] || fail "--complex-templates must be an integer >= 0"
 COMPLEX_PCT_FRAC="$(LC_NUMERIC=C awk -v p="$COMPLEX_PCT" 'BEGIN { printf "%.8f", p+0 }')"
 
 ensure_fake_source_postgres
@@ -208,6 +213,76 @@ SELECT
     );
 SQL
 
+  if (( COMPLEX_TEMPLATES > 0 )); then
+    cat <<SQL
+DROP TABLE IF EXISTS pg_temp.aoi_complex_tpl;
+CREATE TEMP TABLE aoi_complex_tpl AS
+SELECT
+    g.ord,
+    anchor.pt,
+    geo_sample.complex_polygon(
+        anchor.pt,
+        ${FAKE_SOURCE_SEED},
+        g.ord,
+        ${COMPLEX_MAX_VERTICES}
+    ) AS geom
+FROM generate_series(1, ${COMPLEX_TEMPLATES}) AS g(ord)
+CROSS JOIN pg_temp.aoi_brasil AS pais
+CROSS JOIN pg_temp.aoi_brasil_box AS box
+CROSS JOIN LATERAL (
+    SELECT c.pt
+    FROM generate_series(1, 32) AS try(n)
+    CROSS JOIN LATERAL (
+        SELECT ST_SetSRID(
+            ST_MakePoint(
+                box.x0 + geo_sample.seeded_fraction(g.ord, ${FAKE_SOURCE_SEED}, 'tplx' || n) * (box.x1 - box.x0),
+                box.y0 + geo_sample.seeded_fraction(g.ord, ${FAKE_SOURCE_SEED}, 'tply' || n) * (box.y1 - box.y0)
+            ),
+            4674
+        ) AS pt
+    ) AS c
+    WHERE ST_Intersects(pais.geom, c.pt)
+    ORDER BY n
+    LIMIT 1
+) AS anchor;
+
+DO \$\$
+BEGIN
+    RAISE NOTICE '[TIME] complex templates: % valid of ${COMPLEX_TEMPLATES}',
+        (SELECT count(*) FROM pg_temp.aoi_complex_tpl WHERE geom IS NOT NULL);
+END
+\$\$;
+SQL
+  fi
+
+  if (( COMPLEX_TEMPLATES > 0 )); then
+    COMPLEX_GEOM_EXPR=$(cat <<SQL
+(
+    SELECT ST_Translate(
+        tpl.geom,
+        ST_X(anchor.pt) - ST_X(tpl.pt),
+        ST_Y(anchor.pt) - ST_Y(tpl.pt)
+    )::geometry(MultiPolygon, 4674)
+    FROM pg_temp.aoi_complex_tpl AS tpl
+    WHERE tpl.ord = 1 + floor(
+        geo_sample.seeded_fraction(g.imovel_seq, ${FAKE_SOURCE_SEED}, 'tpl') * ${COMPLEX_TEMPLATES}
+    )::int
+      AND tpl.geom IS NOT NULL
+)
+SQL
+)
+  else
+    COMPLEX_GEOM_EXPR=$(cat <<SQL
+geo_sample.complex_polygon(
+                        anchor.pt,
+                        ${FAKE_SOURCE_SEED},
+                        g.imovel_seq,
+                        ${COMPLEX_MAX_VERTICES}
+                    )
+SQL
+)
+  fi
+
   local from=1 to
   while (( from <= AOI_COUNT )); do
     to=$(( from + BATCH_SIZE - 1 ))
@@ -265,12 +340,7 @@ WITH timed AS MATERIALIZED (
         SELECT
             CASE
                 WHEN want.want_complex THEN
-                    geo_sample.complex_polygon(
-                        anchor.pt,
-                        ${FAKE_SOURCE_SEED},
-                        g.imovel_seq,
-                        ${COMPLEX_MAX_VERTICES}
-                    )
+                    ${COMPLEX_GEOM_EXPR}
             END AS complex_geom
         -- One call per row. Without OFFSET 0 the planner repeats this function.
         OFFSET 0
@@ -453,7 +523,7 @@ NOME_COR_N="$(count_words "$SCRIPT_DIR/data/cores.csv")"
 (( NOME_TERRA_N > 0 && NOME_AVE_N > 0 && NOME_ADJ_N > 0 && NOME_COR_N > 0 )) \
   || fail "Name CSVs in $SCRIPT_DIR/data are empty"
 
-info "Loading ${AOI_COUNT} properties (seed=${FAKE_SOURCE_SEED}, batch=${BATCH_SIZE}, complex_pct=${COMPLEX_PCT}, complex_max_vertices=${COMPLEX_MAX_VERTICES}, link_mun=${LINK_MUN})..."
+info "Loading ${AOI_COUNT} properties (seed=${FAKE_SOURCE_SEED}, batch=${BATCH_SIZE}, complex_pct=${COMPLEX_PCT}, complex_max_vertices=${COMPLEX_MAX_VERTICES}, complex_templates=${COMPLEX_TEMPLATES}, link_mun=${LINK_MUN})..."
 {
   emit_nome_sql
   emit_load_sql
@@ -611,6 +681,7 @@ mkdir -p "$(dirname "$MANIFEST")"
   echo "  \"batch_size\": $BATCH_SIZE,"
   echo "  \"complex_pct\": $COMPLEX_PCT_FRAC,"
   echo "  \"complex_max_vertices\": $COMPLEX_MAX_VERTICES,"
+  echo "  \"complex_templates\": $COMPLEX_TEMPLATES,"
   echo "  \"complex_count\": ${COMPLEX_N:-0},"
   echo "  \"complex_fallback_count\": ${FALLBACK_N:-0},"
   echo "  \"buffer_count\": ${BUFFER_N:-0},"
