@@ -114,6 +114,43 @@ O manifest também grava `complex_count`, `complex_fallback_count` e `buffer_cou
 
 Recarregar só AOI do zero: modo **Criar/Substituir** (malhas IBGE intactas).
 
+### Catálogo de defeitos (laboratório)
+
+Depois de uma carga **limpa** (`generate-fake-aoi.sh`), use `inject-fake-defects.sh` para aplicar um **perfil** de dados inválidos ou inconsistentes na fonte JDBC. Não altera o job de migração; serve para demos e testes manuais.
+
+Catálogo: [`defects/defects-catalog.json`](defects/defects-catalog.json). Manifest da última injeção: `cache/defect-run-manifest.json`.
+
+| Perfil | Conteúdo resumido |
+|--------|-------------------|
+| `smoke-aoi` | 5 imóveis: 2× geom NULL, 1× EMPTY, 1× município órfão, 1× data invertida |
+| `smoke-car` | Feição órfã, vegetação removida, área consolidada deslocada (exige feições na carga) |
+| `smoke-territory` | 1 município com geometria inválida (≥3 imóveis vinculados) |
+| `demo-misto` | União dos três perfis acima |
+
+```bash
+./scripts/fake-source/generate-fake-aoi.sh --mode create-replace --count 200
+./scripts/fake-source/inject-fake-defects.sh --profile smoke-aoi --seed 112233
+./scripts/fake-source/inject-fake-defects.sh --profile demo-misto --seed 112233
+```
+
+**Verificação após `smoke-aoi`** (contagens esperadas com perfil aplicado uma vez sobre carga limpa):
+
+```sql
+SELECT defect_id, count(*) FROM geo_sample.defect_apply_log GROUP BY 1 ORDER BY 1;
+SELECT count(*) FROM geo.limite_imovel WHERE geom IS NULL;              -- 2
+SELECT count(*) FROM geo.limite_imovel WHERE geom IS NOT NULL AND ST_IsEmpty(geom);  -- 1
+SELECT count(*) FROM geo.limite_imovel WHERE cd_mun = '9999999';       -- 1
+SELECT count(*) FROM geo.limite_imovel WHERE dt_atualizacao < dt_criacao;  -- 1
+```
+
+Mesmo `--seed` e mesmo perfil → mesmos `cd_imovel` no manifest (`touched`).
+
+**Voltar ao limpo:** Criar/Substituir na carga AOI. Se a malha territorial foi corrompida (`smoke-territory` / `demo-misto`), rode de novo `./scripts/fake-source/generate-fake-source.sh`.
+
+Comportamento **esperado hoje** na migração AOI: o reader ignora geometria nula/vazia; falhas de infraestrutura (tabela inexistente) seguem o critério 4 do laboratório Japão.
+
+Documentação do laboratório (repositório pai `dsp`): `banco-de-dados/japao/issue/criterio-defeitos-fonte-fake/README.md`.
+
 ### Reprodutibilidade (segundo Postgres)
 
 Válido apenas para **`--mode create-replace`**. Com **`seed`**, **`--count`** e **`--link-mun`** iguais, duas gerações com o **mesmo** `geo.municipio` devem produzir os mesmos dados.
