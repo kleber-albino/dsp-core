@@ -2,8 +2,11 @@
 FAKE_SOURCE_SEED="${FAKE_SOURCE_SEED:-112233}"
 
 _LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_FAKE_SOURCE_SCRIPT_DIR="$(cd "$_LIB_DIR/.." && pwd)"
-CORE_DIR="$(cd "$_FAKE_SOURCE_SCRIPT_DIR/../.." && pwd)"
+FAKE_SOURCE_ROOT="$(cd "$_LIB_DIR/.." && pwd)"
+FAKE_SOURCE_BIN_DIR="$FAKE_SOURCE_ROOT/bin"
+FAKE_SOURCE_DATA_DIR="$FAKE_SOURCE_ROOT/data"
+FAKE_SOURCE_SQL_DIR="$FAKE_SOURCE_ROOT/sql"
+CORE_DIR="$(cd "$FAKE_SOURCE_ROOT/../.." && pwd)"
 COMPOSE_DIR="$CORE_DIR/config/db/fake-source"
 CACHE_DIR="$COMPOSE_DIR/cache"
 
@@ -35,10 +38,10 @@ pg_setseed_fraction() {
 
 ensure_fake_source_postgres() {
   if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-    fail "Container $CONTAINER_NAME is not running. Run generate-fake-source.sh first."
+    fail "Container $CONTAINER_NAME não está rodando. Use o menu: malhas IBGE (opção 1)."
   fi
   if ! docker exec "$CONTAINER_NAME" pg_isready -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1; then
-    fail "Postgres in $CONTAINER_NAME is not ready."
+    fail "Postgres em $CONTAINER_NAME não está pronto."
   fi
 }
 

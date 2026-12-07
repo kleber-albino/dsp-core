@@ -1,4 +1,4 @@
--- Shared helpers for geometry sample generation (run once per batch).
+-- Shared PostGIS helpers for fake-source AOI load (seeded random, timing).
 
 CREATE SCHEMA IF NOT EXISTS geo_sample;
 
@@ -12,49 +12,6 @@ AS $$
 BEGIN
     RETURN clock_timestamp();
 END;
-$$;
-
-CREATE OR REPLACE FUNCTION geo_sample.finalize_geom(
-    g geometry,
-    mun geometry
-)
-RETURNS geometry(MultiPolygon, 4674)
-LANGUAGE sql
-IMMUTABLE
-AS $$
-    SELECT CASE
-        WHEN g IS NULL OR mun IS NULL OR ST_IsEmpty(g) OR NOT ST_IsValid(g) THEN NULL
-        ELSE (
-            SELECT ST_Multi(
-                ST_CollectionExtract(
-                    ST_Intersection(
-                        s.simple,
-                        -- Clip first. Intersecting a small buffer with the whole municipality walks every vertex.
-                        ST_ClipByBox2D(mun, ST_Envelope(s.simple))
-                    ),
-                    3
-                )
-            )::geometry(MultiPolygon, 4674)
-            FROM (
-                SELECT ST_SimplifyPreserveTopology(
-                    g,
-                    CASE
-                        WHEN ST_NPoints(g) > 200 THEN 0.00015
-                        WHEN ST_NPoints(g) > 120 THEN 0.00008
-                        ELSE 0
-                    END
-                ) AS simple
-            ) AS s
-        )
-    END;
-$$;
-
-CREATE OR REPLACE FUNCTION geo_sample.random_point_in(geom geometry)
-RETURNS geometry(Point, 4674)
-LANGUAGE sql
-VOLATILE
-AS $$
-    SELECT (ST_Dump(ST_GeneratePoints(geom, 1))).geom::geometry(Point, 4674);
 $$;
 
 -- Per-row pseudo-random [0,1) from (seed, seq, salt). Avoids one random() value per INSERT batch.
@@ -117,3 +74,7 @@ AS $$
         ST_PointOnSurface(geom)
     )::geometry(Point, 4674);
 $$;
+
+-- Removidas na limpeza da Fase A (amostras por método): finalize_geom, random_point_in.
+DROP FUNCTION IF EXISTS geo_sample.finalize_geom(geometry, geometry);
+DROP FUNCTION IF EXISTS geo_sample.random_point_in(geometry);

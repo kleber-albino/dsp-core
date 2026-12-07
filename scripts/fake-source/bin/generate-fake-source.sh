@@ -7,10 +7,9 @@ readonly ZIP_URL="https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_te
 readonly ZIP_NAME="BR_Municipios_2025.zip"
 readonly SRID="4674"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CORE_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-COMPOSE_DIR="$CORE_DIR/config/db/fake-source"
-CACHE_DIR="$COMPOSE_DIR/cache"
+FAKE_SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../lib/fake-source-env.sh
+source "$FAKE_SOURCE_ROOT/lib/fake-source-env.sh"
 
 DB_NAME="${FAKE_BRASIL_SOURCE_DB:-fake_brasil_source}"
 DB_USER="${FAKE_BRASIL_SOURCE_USER:-fake_brasil}"

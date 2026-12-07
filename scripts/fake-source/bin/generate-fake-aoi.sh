@@ -7,13 +7,13 @@
 # status is a seeded label: 70% ATIVO, 15% PENDENTE, 10% SUSPENSO, 5% CANCELADO.
 # --complex-templates N builds N complex molds and moves a copy to each property center.
 # --car-layers splits each property into AREA_CONSOLIDADA and VEGETACAO_NATIVA and cuts a 10 m river.
-# No arguments open a guided menu. --count is required on the flag path.
+# Guided load: --guided (chamado pelo fake-brasil.sh). --count é obrigatório nas flags.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SQL_DIR="$SCRIPT_DIR/sql"
-# shellcheck source=lib/fake-source-env.sh
-source "$SCRIPT_DIR/lib/fake-source-env.sh"
+FAKE_SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SQL_DIR="$FAKE_SOURCE_ROOT/sql"
+# shellcheck source=../lib/fake-source-env.sh
+source "$FAKE_SOURCE_ROOT/lib/fake-source-env.sh"
 
 AOI_COUNT=""
 BATCH_SIZE="${FAKE_AOI_BATCH_SIZE:-5000}"
@@ -79,7 +79,7 @@ Usage: $(basename "$0") --count N [--mode M] [--seed S] [--batch-size N]
   append — Acrescentar: inserts --count new rows after the current max cd_imovel.
   update — Atualizar: picks --count existing rows (seeded), expands geom by 15 m, sets dt_atualizacao.
 
-With no arguments, a guided menu asks for each choice. --count is required when any flag is passed.
+Interactive prompts: --guided only (use scripts/fake-source/fake-brasil.sh). --count required on the flag path.
 
 P percent of rows (seeded) try a waved polygon; the rest stay buffer.
 Invalid waved rows fall back to buffer.
@@ -288,13 +288,12 @@ prompt_guided() {
   fi
 }
 
-if [[ $# -eq 0 ]]; then
-  if [[ -t 0 ]]; then
-    prompt_guided
-  else
-    usage >&2
-    exit 1
-  fi
+if [[ $# -eq 1 && "$1" == --guided ]]; then
+  shift
+  [[ -t 0 ]] || fail "--guided exige terminal. Use: $FAKE_SOURCE_ROOT/fake-brasil.sh"
+  prompt_guided
+elif [[ $# -eq 0 ]]; then
+  fail "Use $FAKE_SOURCE_ROOT/fake-brasil.sh (menu) ou --count com flags. Veja --help."
 fi
 
 while [[ $# -gt 0 ]]; do
@@ -327,7 +326,7 @@ if [[ -z "$AOI_MODE" ]]; then
     || fail "Invalid --mode / FAKE_AOI_MODE: $AOI_MODE_RAW (use create-replace, append, or update)"
 fi
 
-[[ -n "$AOI_COUNT" ]] || fail "--count is required. Run with no arguments for the menu, or see --help."
+[[ -n "$AOI_COUNT" ]] || fail "--count is required (or use fake-brasil.sh / --guided)."
 [[ "$AOI_COUNT" =~ ^[0-9]+$ ]] && (( AOI_COUNT > 0 )) || fail "--count must be a positive integer"
 [[ "$BATCH_SIZE" =~ ^[0-9]+$ ]] && (( BATCH_SIZE > 0 )) || fail "--batch-size must be a positive integer"
 [[ "$COMPLEX_MAX_VERTICES" =~ ^[0-9]+$ ]] && (( COMPLEX_MAX_VERTICES >= 80 )) \
@@ -360,7 +359,7 @@ mark_stage "helpers"
 
 # One row per word. ord is 1-based so a seeded index lands on a real word.
 emit_nome_sql() {
-  python3 - "$SCRIPT_DIR/data" <<'PY'
+  python3 - "$FAKE_SOURCE_DATA_DIR" <<'PY'
 import csv
 import sys
 from pathlib import Path
@@ -980,12 +979,12 @@ print(line[start:end])
 count_words() {
   python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); print(sum(1 for line in p.read_text().splitlines()[1:] if line.strip()))' "$1"
 }
-NOME_TERRA_N="$(count_words "$SCRIPT_DIR/data/nomes_de_terra.csv")"
-NOME_AVE_N="$(count_words "$SCRIPT_DIR/data/aves_do_brasil.csv")"
-NOME_ADJ_N="$(count_words "$SCRIPT_DIR/data/adjetivos_positivos.csv")"
-NOME_COR_N="$(count_words "$SCRIPT_DIR/data/cores.csv")"
+NOME_TERRA_N="$(count_words "$FAKE_SOURCE_DATA_DIR/nomes_de_terra.csv")"
+NOME_AVE_N="$(count_words "$FAKE_SOURCE_DATA_DIR/aves_do_brasil.csv")"
+NOME_ADJ_N="$(count_words "$FAKE_SOURCE_DATA_DIR/adjetivos_positivos.csv")"
+NOME_COR_N="$(count_words "$FAKE_SOURCE_DATA_DIR/cores.csv")"
 (( NOME_TERRA_N > 0 && NOME_AVE_N > 0 && NOME_ADJ_N > 0 && NOME_COR_N > 0 )) \
-  || fail "Name CSVs in $SCRIPT_DIR/data are empty"
+  || fail "Name CSVs in $FAKE_SOURCE_DATA_DIR are empty"
 
 if [[ "$AOI_MODE" == update ]]; then
   info "Atualizar ${AOI_COUNT} imóveis (seed=${FAKE_SOURCE_SEED}, expansão +15 m, link_mun=${LINK_MUN}, car_layers=${CAR_LAYERS})..."

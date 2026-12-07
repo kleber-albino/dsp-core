@@ -18,9 +18,5 @@ CREATE VIEW public.v_geo_limite_imovel AS
 SELECT cd_imovel, cd_mun, nm_imovel, status, dt_criacao, dt_atualizacao
 FROM geo.limite_imovel;
 
-CREATE OR REPLACE VIEW public.v_geom_samples AS
-SELECT method, feature_id, cd_mun, sigla_uf, n_points
-FROM geo_sample.features;
-
--- Sem geometria na grade (mapa: v_geom_samples_100, queries em 04_geom_samples_20_per_method_selects.sql).
--- View 100/método: 03_geom_samples_100_per_method.sql
+DROP VIEW IF EXISTS public.v_geom_samples;
+DROP VIEW IF EXISTS public.v_geom_samples_100;

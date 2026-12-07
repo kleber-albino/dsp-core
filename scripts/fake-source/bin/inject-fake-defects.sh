@@ -2,9 +2,9 @@
 # Apply named defect profiles to the JDBC fake source after a clean AOI load.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/fake-source-env.sh
-source "$SCRIPT_DIR/lib/fake-source-env.sh"
+FAKE_SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../lib/fake-source-env.sh
+source "$FAKE_SOURCE_ROOT/lib/fake-source-env.sh"
 
 DEFECTS_DIR="$COMPOSE_DIR/defects"
 CATALOG="$DEFECTS_DIR/defects-catalog.json"
@@ -48,7 +48,7 @@ done
 ensure_fake_source_postgres
 
 info "Geometry helpers (geo_sample.*)..."
-psql_exec <"$SCRIPT_DIR/sql/geom/00_setup.sql"
+psql_exec <"$FAKE_SOURCE_SQL_DIR/geom/00_setup.sql"
 psql_exec <"$SQL_DIR/_bootstrap.sql"
 
 ROWS_BEFORE="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.limite_imovel")"
@@ -61,7 +61,7 @@ if psql_exec -t -A -c "SELECT to_regclass('geo.area_consolidada')::text" | grep 
 fi
 
 export PROFILE SEED CATALOG DRY_RUN IMOVEL_PICK_OFFSET ROWS_BEFORE CAR_AC_N
-export DEFECTS_DIR SQL_DIR SCRIPT_DIR COMPOSE_DIR CACHE_DIR MANIFEST
+export DEFECTS_DIR SQL_DIR FAKE_SOURCE_ROOT COMPOSE_DIR CACHE_DIR MANIFEST
 export CONTAINER_NAME DB_USER DB_NAME
 
 START_TS="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
@@ -93,7 +93,7 @@ if prof.get("requires_car_layers") and int(os.environ.get("CAR_AC_N", "0") or 0)
         "Reload with generate-fake-aoi.sh and car_layers enabled."
     )
 
-script_dir = Path(os.environ["SCRIPT_DIR"])
+fake_root = Path(os.environ["FAKE_SOURCE_ROOT"])
 sql_dir = Path(os.environ["SQL_DIR"])
 
 def docker_psql(sql: str) -> str:

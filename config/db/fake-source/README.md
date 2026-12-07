@@ -9,12 +9,26 @@ PostGIS com hierarquia **L1/L2/L3** no schema `geo`, para testes de migração s
 | L3 | `geo.municipio` | `cd_mun` (FK territorial: `sigla_uf`) |
 | AOI | `geo.limite_imovel` | `cd_imovel` (`{UF}-` + seq 12 dígitos) |
 
-## Subir e carregar malhas
+## Menu (ponto único)
 
 Na raiz do `dsp-core`:
 
 ```bash
-./scripts/fake-source/generate-fake-source.sh
+./scripts/fake-source/fake-brasil.sh
+```
+
+O menu cobre malhas IBGE, carga AOI, injeção de defeitos, status JDBC e parar/remover Docker. Scripts com flags ficam em `scripts/fake-source/bin/` (CI e automação).
+
+Atalhos sem menu: `./scripts/fake-source/fake-brasil.sh malhas`, `./scripts/fake-source/fake-brasil.sh status`, `./scripts/fake-source/fake-brasil.sh down` (parar containers).
+
+Para apagar volumes Postgres (dados do banco, não o cache IBGE em `cache/`): `./scripts/fake-source/bin/teardown-fake-source.sh --all --volumes` ou menu opção **6**.
+
+## Subir e carregar malhas
+
+Equivalente à opção **1** do menu (ou `fake-brasil.sh malhas`):
+
+```bash
+./scripts/fake-source/bin/generate-fake-source.sh
 ```
 
 O script baixa [BR_Municipios_2025.zip](https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/malhas_municipais/municipio_2025/Brasil/BR_Municipios_2025.zip), importa com GDAL, monta `pais` / `unidade_federativa` / `municipio` e sobe o container na rede `dsp_network`.
@@ -32,8 +46,8 @@ Usuário/senha padrão: `fake_brasil` / `fake_brasil`.
 
 1. Data source: **DSP - Fake Brasil JDBC (fonte ETL)** — host `localhost`, porta `20659`, database `fake_brasil_source`.
 2. Em **Schemas** (ou *Manage Shown Schemas*), marque `geo` e `geo_sample` além de `public`, depois **Refresh**.
-3. Views rápidas em `public` (sem geometria pesada na grade): `v_geo_municipio`, `v_geo_unidade_federativa`, `v_geo_pais`, `v_geom_samples`. Geometria completa: `geo.*` e `geo_sample.features`.
-4. Mapa de polígonos: o DataGrip não desenha mapa; use os `.geojson` em `cache/geom-samples/` (QGIS / geojson.io) ou:
+3. Views rápidas em `public` (sem geometria pesada na grade): `v_geo_municipio`, `v_geo_unidade_federativa`, `v_geo_pais`, `v_geo_limite_imovel`. Geometria completa: `geo.*`; telemetria de carga/defeitos em `geo_sample` (sem tabelas de amostra por método).
+4. Mapa de polígonos: o DataGrip não desenha mapa; exporte com SQL, por exemplo:
 
 ```sql
 SELECT cd_mun, nm_mun, ST_AsGeoJSON(geom) AS geojson
@@ -56,30 +70,11 @@ docker network create dsp_network
 
 (ou suba o stack principal do `dsp-core` uma vez.)
 
-## Fase A — amostras de geometria (AOI)
-
-Com malhas carregadas e o container ativo:
-
-```bash
-./scripts/fake-source/generate-geom-samples.sh
-```
-
-Gera **1 000** polígonos (método **buffer**, seed padrão `112233`):
-
-- `cache/geom-samples/buffer/samples.geojson`
-- `cache/geom-samples/manifest.json`
-
-Outras formas de desenho: lista em [GEOMETRY-STRATEGIES.md](GEOMETRY-STRATEGIES.md) (Voronoi/Shapely/slots descartados).
-
-Variáveis: `FAKE_GEOM_SAMPLE_COUNT`, `FAKE_SOURCE_SEED`. Flags: `--count`, `--seed`.
-
-Abra o GeoJSON no QGIS ou [geojson.io](https://geojson.io) antes da Fase B.
-
-## Fase B — AOI (`geo.limite_imovel`, método buffer)
+## AOI (`geo.limite_imovel`, método buffer)
 
 Malhas carregadas:
 
-Sem argumentos, o script pergunta o **modo**, a quantidade e as demais escolhas. A estimativa de tempo (exceto no modo Atualizar) soma **15 s fixos** (geração dos 100 moldes) ao restante medido com 5.000 imóveis (24 s a 0% complexo e 4 min 27 s a 100% no total), proporcional à quantidade. Nas flags, `--count` é obrigatório e não tem quantidade padrão; `--mode` padrão é `create-replace` (alias `replace`).
+No menu (`fake-brasil.sh` → carga AOI) o assistente pergunta o **modo**, a quantidade e as demais escolhas. A estimativa de tempo (exceto no modo Atualizar) soma **15 s fixos** (geração dos 100 moldes) ao restante medido com 5.000 imóveis (24 s a 0% complexo e 4 min 27 s a 100% no total), proporcional à quantidade. Via `bin/generate-fake-aoi.sh`, `--count` é obrigatório; `--mode` padrão é `create-replace` (alias `replace`).
 
 | Modo (`--mode`) | Nome | O que faz |
 |-----------------|------|-----------|
@@ -90,17 +85,17 @@ Sem argumentos, o script pergunta o **modo**, a quantidade e as demais escolhas.
 Um modo por execução. `--count` significa: total no Criar/Substituir; novos no Acrescentar; atualizados no Atualizar.
 
 ```bash
-./scripts/fake-source/generate-fake-aoi.sh --mode create-replace --count 10000
-./scripts/fake-source/generate-fake-aoi.sh --mode append --count 2000
-./scripts/fake-source/generate-fake-aoi.sh --mode update --count 500
+./scripts/fake-source/bin/generate-fake-aoi.sh --mode create-replace --count 10000
+./scripts/fake-source/bin/generate-fake-aoi.sh --mode append --count 2000
+./scripts/fake-source/bin/generate-fake-aoi.sh --mode update --count 500
 # sem feições do imóvel e sem moldes:
-./scripts/fake-source/generate-fake-aoi.sh --mode create-replace --count 10000 --no-car-layers --complex-templates 0
+./scripts/fake-source/bin/generate-fake-aoi.sh --mode create-replace --count 10000 --no-car-layers --complex-templates 0
 ```
 
 - **Geometria:** buffer (200–1 000 m) num ponto uniforme dentro do anel de 500 vértices de `config/db/seed/quickstart/01_territory_exhibition.sql`. O sorteio usa a caixa desse anel e descarta o ponto que cai fora. O círculo não é recortado na costa. Com `--complex-pct P`, essa fração (fixa pela semente) tenta um contorno em degraus: diâmetro 500 m–5 km, 0–6 espinhos. O contorno grosso fica em 80 vértices. O alvo sorteado, par, vai de `--complex-min-vertices` (padrão 5000) até `--complex-max-vertices` (padrão 15000) e o máximo é o teto gravado, inclusive o ponto que fecha o anel. O que sobra vira uma onda em cada reta: os cantos ficam no lugar e os pontos do meio oscilam para dentro e para fora, com amplitude pequena o bastante para a borda não dobrar sobre si mesma. Se o anel cruzar, a mesma onda é desenhada de novo com metade da altura e, ainda cruzando, com os vértices em cima da reta. Só se o contorno grosso também falhar é que volta a ser buffer, e só nesse caso o buffer é calculado. Com `--complex-templates N` (padrão 100), a carga desenha N moldes já com essa onda e só desloca uma cópia até o centro de cada imóvel complexo. `0` desenha cada imóvel sozinho.
-- **Exemplo:** `./scripts/fake-source/generate-fake-aoi.sh --count 15000 --complex-pct 10 --complex-max-vertices 360`
+- **Exemplo:** `./scripts/fake-source/bin/generate-fake-aoi.sh --count 15000 --complex-pct 10 --complex-max-vertices 360`
 - **PK:** `QK-000000012345`. As duas letras são sorteadas pela semente (A–Z). `cd_mun` é o sequencial em 7 dígitos, não um código IBGE. Por padrão o centro do imóvel busca o município: `cd_mun` vira o código IBGE e as duas letras viram a sigla da UF. Centro fora de todos os municípios mantém o código sintético. `--no-link-mun` deixa o código sequencial.
-- **Exemplo sem município:** `./scripts/fake-source/generate-fake-aoi.sh --count 15000 --no-link-mun`
+- **Exemplo sem município:** `./scripts/fake-source/bin/generate-fake-aoi.sh --count 15000 --no-link-mun`
 - **Nome:** `Fazenda Sabiá Exuberante Azul 42`. As palavras saem de `scripts/fake-source/data/` (terra, ave, adjetivo, cor) mais dois dígitos. A semente escolhe cada parte. O adjetivo entra com a inicial maiúscula. Nome repetido pode.
 - **Status:** `ATIVO` 70%, `PENDENTE` 15%, `SUSPENSO` 10%, `CANCELADO` 5%. A semente escolhe. Há índice em `status`.
 - **Feições do imóvel:** cada imóvel gera `geo.area_consolidada`, `geo.vegetacao_nativa` e `geo.rio`. O corte das áreas é a metade da caixa. O rio é o corredor de 10 m de largura que atravessa o imóvel e é cortado na borda, então não sai dele. Esse mesmo corredor sai das duas áreas. As camadas vêm ligadas. `--no-car-layers` desliga. O código da feição é o do imóvel com sufixo `-AC`, `-VN` ou `-RIO`.
@@ -128,9 +123,9 @@ Catálogo: [`defects/defects-catalog.json`](defects/defects-catalog.json). Manif
 | `demo-misto` | União dos três perfis acima |
 
 ```bash
-./scripts/fake-source/generate-fake-aoi.sh --mode create-replace --count 200
-./scripts/fake-source/inject-fake-defects.sh --profile smoke-aoi --seed 112233
-./scripts/fake-source/inject-fake-defects.sh --profile demo-misto --seed 112233
+./scripts/fake-source/bin/generate-fake-aoi.sh --mode create-replace --count 200
+./scripts/fake-source/bin/inject-fake-defects.sh --profile smoke-aoi --seed 112233
+./scripts/fake-source/bin/inject-fake-defects.sh --profile demo-misto --seed 112233
 ```
 
 **Verificação após `smoke-aoi`** (contagens esperadas com perfil aplicado uma vez sobre carga limpa):
@@ -145,24 +140,26 @@ SELECT count(*) FROM geo.limite_imovel WHERE dt_atualizacao < dt_criacao;  -- 1
 
 Mesmo `--seed` e mesmo perfil → mesmos `cd_imovel` no manifest (`touched`).
 
-**Voltar ao limpo:** Criar/Substituir na carga AOI. Se a malha territorial foi corrompida (`smoke-territory` / `demo-misto`), rode de novo `./scripts/fake-source/generate-fake-source.sh`.
+**Voltar ao limpo:** Criar/Substituir na carga AOI. Se a malha territorial foi corrompida (`smoke-territory` / `demo-misto`), rode de novo a opção 1 do menu ou `bin/generate-fake-source.sh`.
 
 Comportamento **esperado hoje** na migração AOI: o reader ignora geometria nula/vazia; falhas de infraestrutura (tabela inexistente) seguem o critério 4 do laboratório Japão.
 
 Documentação do laboratório (repositório pai `dsp`): `banco-de-dados/japao/issue/criterio-defeitos-fonte-fake/README.md`.
 
-### Reprodutibilidade (segundo Postgres)
+## Parar e remover Docker
 
-Válido apenas para **`--mode create-replace`**. Com **`seed`**, **`--count`** e **`--link-mun`** iguais, duas gerações com o **mesmo** `geo.municipio` devem produzir os mesmos dados.
+Compose: `docker-compose.yml` → container **`dsp-source-fake-brasil`**, porta **20659** (`FAKE_BRASIL_SOURCE_HOST_PORT`), volume **`fake_brasil_source_data`**.
 
 ```bash
-./scripts/fake-source/verify-aoi-reproducibility.sh 15000
+# Parar, manter dados do Postgres
+./scripts/fake-source/bin/teardown-fake-source.sh
+
+# Parar e apagar volume (próximo "malhas" recria banco vazio; ZIP em cache/ permanece)
+./scripts/fake-source/bin/teardown-fake-source.sh --volumes --yes
 ```
 
-Sobe o container **`dsp-source-fake-brasil-repro`** (porta **20660**), clona as malhas da instância principal, roda de novo o `generate-fake-aoi.sh` e compara o digest em `cache/repro-check/`.
-
-Variáveis: `FAKE_SOURCE_CONTAINER`, `FAKE_BRASIL_SOURCE_HOST_PORT`, `FAKE_BRASIL_SOURCE_REPRO_HOST_PORT`.
+A rede **`dsp_network`** é externa ao compose e **não** é removida (stack DSP).
 
 ## Cache
 
-Arquivos baixados ficam em `cache/` (ignorado pelo git).
+Arquivos baixados ficam em `cache/` (ignorado pelo git). O teardown **não** apaga `cache/`.

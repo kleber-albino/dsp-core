@@ -1,5 +1,5 @@
 # Fake Brazil JDBC source (IBGE territorial meshes). Shared dsp_network with the DSP stack.
-# Entrypoint: dsp-core/scripts/fake-source/generate-fake-source.sh
+# Entrypoint: dsp-core/scripts/fake-source/fake-brasil.sh (menu) ou bin/generate-fake-source.sh
 
 services:
   dsp-source-fake-brasil:
