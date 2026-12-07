@@ -1,5 +1,5 @@
 # Shared environment for fake-source scripts (source from other .sh files).
-FAKE_SOURCE_SEED="${FAKE_SOURCE_SEED:-424242}"
+FAKE_SOURCE_SEED="${FAKE_SOURCE_SEED:-112233}"
 
 _LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _FAKE_SOURCE_SCRIPT_DIR="$(cd "$_LIB_DIR/.." && pwd)"

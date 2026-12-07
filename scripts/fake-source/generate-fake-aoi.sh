@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Phase B: load geo.limite_imovel. Points fall inside the 500-vertex Brazil ring
 # from config/db/seed/quickstart/01_territory_exhibition.sql.
-# Default geometry is an unclipped buffer; --complex-pct marks a seeded share as zigzag polygons.
+# Default geometry is an unclipped buffer; --complex-pct marks a seeded share as waved polygons.
 # --link-mun rewrites cd_mun and the UF letters from the municipality that contains the centroid.
 # nm_imovel is terra + bird + adjective + color + two digits, seeded. Repeats are allowed.
 # status is a seeded label: 70% ATIVO, 15% PENDENTE, 10% SUSPENSO, 5% CANCELADO.
 # --complex-templates N builds N complex molds and moves a copy to each property center.
+# --car-layers splits each property into AREA_CONSOLIDADA and VEGETACAO_NATIVA and cuts a 10 m river.
+# No arguments open a guided menu. --count is required on the flag path.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,14 +15,39 @@ SQL_DIR="$SCRIPT_DIR/sql"
 # shellcheck source=lib/fake-source-env.sh
 source "$SCRIPT_DIR/lib/fake-source-env.sh"
 
-AOI_COUNT="${FAKE_AOI_COUNT:-100000}"
+AOI_COUNT=""
 BATCH_SIZE="${FAKE_AOI_BATCH_SIZE:-5000}"
 GEOM_METHOD="${FAKE_AOI_GEOM_METHOD:-buffer}"
-COMPLEX_PCT="${FAKE_AOI_COMPLEX_PCT:-0}"
-COMPLEX_MAX_VERTICES="${FAKE_AOI_COMPLEX_MAX_VERTICES:-900}"
-LINK_MUN="${FAKE_AOI_LINK_MUN:-0}"
-COMPLEX_TEMPLATES="${FAKE_AOI_COMPLEX_TEMPLATES:-0}"
+COMPLEX_PCT="${FAKE_AOI_COMPLEX_PCT:-10}"
+COMPLEX_MAX_VERTICES="${FAKE_AOI_COMPLEX_MAX_VERTICES:-15000}"
+COMPLEX_MIN_VERTICES="${FAKE_AOI_COMPLEX_MIN_VERTICES:-5000}"
+LINK_MUN="${FAKE_AOI_LINK_MUN:-1}"
+COMPLEX_TEMPLATES="${FAKE_AOI_COMPLEX_TEMPLATES:-100}"
+CAR_LAYERS="${FAKE_AOI_CAR_LAYERS:-1}"
+AOI_MODE_RAW="${FAKE_AOI_MODE:-create-replace}"
+AOI_MODE=""
+SEQ_START=1
+SEQ_END=0
+ROWS_TOUCHED=0
 MANIFEST="$CACHE_DIR/run-manifest.json"
+
+normalize_aoi_mode() {
+  case "$1" in
+    create-replace|replace) echo create-replace ;;
+    append) echo append ;;
+    update) echo update ;;
+    *) return 1 ;;
+  esac
+}
+
+aoi_mode_label() {
+  case "$1" in
+    create-replace) echo "Criar/Substituir" ;;
+    append) echo "Acrescentar" ;;
+    update) echo "Atualizar" ;;
+    *) echo "$1" ;;
+  esac
+}
 
 info() { echo "[INFO] $*"; }
 ok() { echo "[OK] $*"; }
@@ -42,35 +69,237 @@ mark_stage() {
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") [--count N] [--preset 100k|1m|10m] [--seed S] [--batch-size N]
-       [--complex-pct P] [--complex-max-vertices N] [--complex-templates N] [--link-mun]
+Usage: $(basename "$0") --count N [--mode M] [--seed S] [--batch-size N]
+       [--complex-pct P] [--complex-min-vertices N] [--complex-max-vertices N]
+       [--complex-templates N] [--link-mun | --no-link-mun]
+       [--car-layers | --no-car-layers]
 
-Loads geo.limite_imovel. P percent of rows (seeded) try a zigzag polygon;
-the rest stay buffer. Invalid zigzag rows fall back to buffer.
+--mode: create-replace (default, alias replace) | append | update
+  create-replace — Criar/Substituir: truncates geo.limite_imovel and loads --count rows.
+  append — Acrescentar: inserts --count new rows after the current max cd_imovel.
+  update — Atualizar: picks --count existing rows (seeded), expands geom by 15 m, sets dt_atualizacao.
+
+With no arguments, a guided menu asks for each choice. --count is required when any flag is passed.
+
+P percent of rows (seeded) try a waved polygon; the rest stay buffer.
+Invalid waved rows fall back to buffer.
 --complex-templates N builds N molds once and copies one to each complex property.
 --link-mun assigns each property to the municipality that contains its centroid.
+--no-link-mun keeps the synthetic municipality code.
+--car-layers adds AREA_CONSOLIDADA, VEGETACAO_NATIVA and a 10 m river.
+--no-car-layers skips those tables.
 Requires territorio (generate-fake-source.sh) and a running $CONTAINER_NAME.
 
 Environment:
-  FAKE_AOI_COUNT, FAKE_AOI_BATCH_SIZE, FAKE_AOI_GEOM_METHOD, FAKE_SOURCE_SEED
-  FAKE_AOI_COMPLEX_PCT (default 0), FAKE_AOI_COMPLEX_MAX_VERTICES (default 900)
-  FAKE_AOI_COMPLEX_TEMPLATES (default 0), FAKE_AOI_LINK_MUN (default 0)
+  FAKE_AOI_BATCH_SIZE, FAKE_AOI_GEOM_METHOD, FAKE_SOURCE_SEED (default 112233)
+  FAKE_AOI_COMPLEX_PCT (default 10), FAKE_AOI_COMPLEX_MIN_VERTICES (default 5000)
+  FAKE_AOI_COMPLEX_MAX_VERTICES (default 15000)
+  FAKE_AOI_COMPLEX_TEMPLATES (default 100), FAKE_AOI_LINK_MUN (default 1)
+  FAKE_AOI_CAR_LAYERS (default 1), FAKE_AOI_MODE (default create-replace)
 EOF
 }
 
-preset_count() {
-  case "$1" in
-    100k|100K) echo 100000 ;;
-    1m|1M) echo 1000000 ;;
-    10m|10M) echo 10000000 ;;
-    *) fail "Unknown preset: $1 (use 100k, 1m, 10m)" ;;
-  esac
+show_time_estimate() {
+  local seconds
+  if [[ "$AOI_MODE" == update ]]; then
+    echo "Estimativa: ainda sem calibração fina no modo Atualizar; depende de --count e das feições."
+    return
+  fi
+  seconds="$(estimate_load_seconds "$AOI_COUNT" "$COMPLEX_PCT")"
+  echo "Estimativa: cerca de $(format_duration "$seconds")."
+  echo "Inclui 15 s fixos para gerar os 100 moldes, mais uma reta entre o restante medido"
+  echo "com 5.000 imóveis (9 s a 0% complexo e 4 min 12 s a 100%), proporcional à quantidade."
+  echo "Vale para os padrões: vértices 5.000–15.000, município e feições ligados."
+  echo "Mudar moldes, vértices ou etapas ligadas muda o tempo."
 }
+
+# Wall-clock anchors for 5,000 properties with the default mix: vertices 5,000–15,000,
+# 100 molds, municipality link and property features on. Measured 2026-12-04,
+# seed 112233: 24 s at 0% complex, 267 s at 100%. About 15 s of that is fixed
+# (generating the 100 complex molds); the rest scales with count and complex_pct.
+estimate_load_seconds() {
+  awk -v n="$1" -v p="$2" 'BEGIN {
+    molds_s = 15
+    t5k = 24 - molds_s + (267 - 24) * (p + 0) / 100
+    printf "%.0f", molds_s + t5k * (n + 0) / 5000
+  }'
+}
+
+format_duration() {
+  local seconds="$1"
+  if (( seconds < 60 )); then
+    echo "${seconds} s"
+  elif (( seconds < 3600 )); then
+    echo "$((seconds / 60)) min $((seconds % 60)) s"
+  else
+    echo "$((seconds / 3600)) h $(((seconds % 3600) / 60)) min"
+  fi
+}
+
+read_yes_no() {
+  local prompt="$1"
+  local default="$2"
+  local answer
+  while true; do
+    if ! read -e -r -p "${prompt} [${default}]: " answer; then
+      echo "Carga cancelada."
+      exit 0
+    fi
+    case "${answer:-$default}" in
+      s|S|y|Y|sim|yes) return 0 ;;
+      n|N|nao|não|no) return 1 ;;
+      *) echo "Responda s ou n." >&2 ;;
+    esac
+  done
+}
+
+# Guided load. Sets the same variables the flags set. Exits without loading on no.
+prompt_guided() {
+  local answer
+  echo ""
+  echo "Carga de imóveis em geo.limite_imovel."
+  echo "Cada resposta abaixo define um pedaço da carga. Enter aceita o valor entre colchetes."
+  echo ""
+  echo "Modo da carga:"
+  echo "  1 — Criar/Substituir: esvazia a tabela e grava a quantidade pedida do zero."
+  echo "  2 — Acrescentar: mantém os imóveis atuais e insere só os novos."
+  echo "  3 — Atualizar: expande a geometria em 15 m e define dt_atualizacao nos existentes."
+  while true; do
+    if ! read -e -r -p "Modo [1]: " answer; then
+      echo "Carga cancelada."
+      exit 0
+    fi
+    case "${answer:-1}" in
+      1) AOI_MODE=create-replace; break ;;
+      2) AOI_MODE=append; break ;;
+      3) AOI_MODE=update; break ;;
+      *) echo "Escolha 1, 2 ou 3." >&2 ;;
+    esac
+  done
+  if [[ "$AOI_MODE" == create-replace ]]; then
+    echo "No modo Criar/Substituir a tabela só é esvaziada depois da confirmação final."
+  fi
+  echo ""
+
+  if [[ "$AOI_MODE" == update ]]; then
+    echo "Quantidade. Quantos imóveis já gravados atualizar (sorteio pela semente, +15 m, dt_atualizacao)."
+  elif [[ "$AOI_MODE" == append ]]; then
+    echo "Quantidade. Quantos imóveis novos acrescentar (códigos seguem após o maior atual)."
+  else
+    echo "Quantidade. Quantos imóveis gravar. Cada um vira uma área de interesse na migração."
+  fi
+  echo "Não há padrão: é preciso informar o número."
+  while true; do
+    if ! read -e -r -p "Quantidade de imóveis: " answer; then
+      echo "Carga cancelada."
+      exit 0
+    fi
+    if [[ "$answer" =~ ^[0-9]+$ ]] && (( answer > 0 )); then
+      AOI_COUNT="$answer"
+      break
+    fi
+    echo "Informe um inteiro maior que zero." >&2
+  done
+
+  if [[ "$AOI_MODE" != update ]]; then
+    echo ""
+    echo "Percentual complexo. Parte dos imóveis que deixa de ser um círculo simples"
+    echo "e ganha um contorno irregular, com degraus e uma onda na borda."
+    echo "O restante continua círculo. 10 significa cerca de 10% do total."
+    if ! read -e -r -p "Percentual complexo [10]: " answer; then
+      echo "Carga cancelada."
+      exit 0
+    fi
+    COMPLEX_PCT="${answer:-10}"
+    echo ""
+    show_time_estimate
+    echo ""
+    echo "Vértices. Quantos pontos o contorno complexo pode ter."
+    echo "Cada imóvel complexo sorteia um número par entre o mínimo e o máximo."
+    echo "Mais pontos deixam a borda mais detalhada e a carga mais lenta. O círculo não usa essa faixa."
+    if ! read -e -r -p "Mínimo de vértices [5000]: " answer; then
+      echo "Carga cancelada."
+      exit 0
+    fi
+    COMPLEX_MIN_VERTICES="${answer:-5000}"
+    if ! read -e -r -p "Máximo de vértices [15000]: " answer; then
+      echo "Carga cancelada."
+      exit 0
+    fi
+    COMPLEX_MAX_VERTICES="${answer:-15000}"
+
+    echo ""
+    echo "Moldes. Quantas formas complexas diferentes desenhar uma vez."
+    echo "Cada imóvel complexo recebe a cópia de uma delas, deslocada até o centro dele."
+    echo "Zero desenha uma forma nova para cada imóvel e fica bem mais lento."
+    if ! read -e -r -p "Moldes [100]: " answer; then
+      echo "Carga cancelada."
+      exit 0
+    fi
+    COMPLEX_TEMPLATES="${answer:-100}"
+  fi
+
+  echo ""
+  echo "Município. Não: a sigla são duas letras sorteadas e o código do município é sequencial,"
+  echo "não um código real. Sim: o centro do imóvel busca o município que o contém"
+  echo "e passa a usar o código e a sigla dele. Centro fora de todos fica com o código sequencial."
+  if read_yes_no "Vincular município" "s"; then
+    LINK_MUN=1
+  else
+    LINK_MUN=0
+  fi
+
+  echo ""
+  echo "Feições do imóvel. Além do limite, gera três polígonos dentro de cada imóvel:"
+  echo "uma área de uso, uma área de vegetação e um corredor de água de 10 m."
+  echo "Servem de camadas extras na migração. O imóvel existe mesmo sem elas."
+  if read_yes_no "Feições do imóvel" "s"; then
+    CAR_LAYERS=1
+  else
+    CAR_LAYERS=0
+  fi
+
+  echo ""
+  echo "Semente. Número que torna a carga repetível."
+  echo "A mesma semente e as mesmas respostas geram os mesmos imóveis."
+  if ! read -e -r -p "Semente [${FAKE_SOURCE_SEED}]: " answer; then
+    echo "Carga cancelada."
+    exit 0
+  fi
+  if [[ -n "$answer" ]]; then
+    FAKE_SOURCE_SEED="$answer"
+  fi
+
+  echo ""
+  echo "Resumo: modo $(aoi_mode_label "$AOI_MODE"), ${AOI_COUNT} imóveis, semente ${FAKE_SOURCE_SEED}."
+  if [[ "$AOI_MODE" != update ]]; then
+    echo "  ${COMPLEX_PCT}% complexos, vértices ${COMPLEX_MIN_VERTICES}–${COMPLEX_MAX_VERTICES}, moldes ${COMPLEX_TEMPLATES}."
+  fi
+  echo "  município $([[ "$LINK_MUN" == 1 ]] && echo sim || echo não), feições $([[ "$CAR_LAYERS" == 1 ]] && echo sim || echo não)."
+  if [[ "$AOI_MODE" != update ]]; then
+    show_time_estimate
+  else
+    show_time_estimate
+  fi
+  echo ""
+  if ! read_yes_no "Gerar agora" "s"; then
+    echo "Carga cancelada."
+    exit 0
+  fi
+}
+
+if [[ $# -eq 0 ]]; then
+  if [[ -t 0 ]]; then
+    prompt_guided
+  else
+    usage >&2
+    exit 1
+  fi
+fi
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --count) AOI_COUNT="$2"; shift 2 ;;
-    --preset) AOI_COUNT="$(preset_count "$2")"; shift 2 ;;
     --seed)
       FAKE_SOURCE_SEED="$2"
       shift 2
@@ -78,22 +307,40 @@ while [[ $# -gt 0 ]]; do
     --batch-size) BATCH_SIZE="$2"; shift 2 ;;
     --complex-pct) COMPLEX_PCT="$2"; shift 2 ;;
     --complex-max-vertices) COMPLEX_MAX_VERTICES="$2"; shift 2 ;;
+    --complex-min-vertices) COMPLEX_MIN_VERTICES="$2"; shift 2 ;;
     --complex-templates) COMPLEX_TEMPLATES="$2"; shift 2 ;;
     --link-mun) LINK_MUN=1; shift ;;
+    --no-link-mun) LINK_MUN=0; shift ;;
+    --car-layers) CAR_LAYERS=1; shift ;;
+    --no-car-layers) CAR_LAYERS=0; shift ;;
+    --mode)
+      AOI_MODE_RAW="$2"
+      shift 2
+      ;;
     -h|--help) usage; exit 0 ;;
     *) fail "Unknown argument: $1" ;;
   esac
 done
 
+if [[ -z "$AOI_MODE" ]]; then
+  AOI_MODE="$(normalize_aoi_mode "$AOI_MODE_RAW")" \
+    || fail "Invalid --mode / FAKE_AOI_MODE: $AOI_MODE_RAW (use create-replace, append, or update)"
+fi
+
+[[ -n "$AOI_COUNT" ]] || fail "--count is required. Run with no arguments for the menu, or see --help."
 [[ "$AOI_COUNT" =~ ^[0-9]+$ ]] && (( AOI_COUNT > 0 )) || fail "--count must be a positive integer"
 [[ "$BATCH_SIZE" =~ ^[0-9]+$ ]] && (( BATCH_SIZE > 0 )) || fail "--batch-size must be a positive integer"
 [[ "$COMPLEX_MAX_VERTICES" =~ ^[0-9]+$ ]] && (( COMPLEX_MAX_VERTICES >= 80 )) \
   || fail "--complex-max-vertices must be an integer >= 80"
+[[ "$COMPLEX_MIN_VERTICES" =~ ^[0-9]+$ ]] && (( COMPLEX_MIN_VERTICES >= 80 )) \
+  && (( COMPLEX_MIN_VERTICES <= COMPLEX_MAX_VERTICES )) \
+  || fail "--complex-min-vertices must be an integer from 80 up to --complex-max-vertices"
 awk -v p="$COMPLEX_PCT" 'BEGIN { exit !(p+0 >= 0 && p+0 <= 100) }' \
   || fail "--complex-pct must be between 0 and 100"
 [[ "$GEOM_METHOD" == "buffer" ]] || fail "Only FAKE_AOI_GEOM_METHOD=buffer is implemented"
 [[ "$LINK_MUN" == 0 || "$LINK_MUN" == 1 ]] || fail "FAKE_AOI_LINK_MUN must be 0 or 1"
 [[ "$COMPLEX_TEMPLATES" =~ ^[0-9]+$ ]] || fail "--complex-templates must be an integer >= 0"
+[[ "$CAR_LAYERS" == 0 || "$CAR_LAYERS" == 1 ]] || fail "FAKE_AOI_CAR_LAYERS must be 0 or 1"
 COMPLEX_PCT_FRAC="$(LC_NUMERIC=C awk -v p="$COMPLEX_PCT" 'BEGIN { printf "%.8f", p+0 }')"
 
 ensure_fake_source_postgres
@@ -144,9 +391,8 @@ for table, filename in files:
 PY
 }
 
-info "Truncating geo.limite_imovel..."
-psql_exec <<'SQL'
-TRUNCATE TABLE geo.limite_imovel;
+ensure_limite_imovel_schema() {
+  psql_exec <<'SQL'
 ALTER TABLE geo.limite_imovel ADD COLUMN IF NOT EXISTS status varchar(12);
 ALTER TABLE geo.limite_imovel ALTER COLUMN status SET NOT NULL;
 DROP VIEW IF EXISTS public.v_geo_limite_imovel;
@@ -154,7 +400,33 @@ CREATE VIEW public.v_geo_limite_imovel AS
 SELECT cd_imovel, cd_mun, nm_imovel, status, dt_criacao, dt_atualizacao
 FROM geo.limite_imovel;
 SQL
+}
+
+EXISTING_ROWS="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.limite_imovel")"
+EXISTING_ROWS="${EXISTING_ROWS//$'\n'/}"
+
+if [[ "$AOI_MODE" == update ]]; then
+  [[ "${EXISTING_ROWS:-0}" -gt 0 ]] || fail "Modo Atualizar: geo.limite_imovel está vazia."
+  (( AOI_COUNT <= EXISTING_ROWS )) \
+    || fail "Modo Atualizar: --count $AOI_COUNT maior que os $EXISTING_ROWS imóveis existentes."
+  SEQ_START=0
+  SEQ_END=0
+elif [[ "$AOI_MODE" == append ]]; then
+  SEQ_START="$(psql_exec -t -A -c "
+    SELECT coalesce(max(substring(cd_imovel FROM 4)::bigint), 0)::bigint + 1
+    FROM geo.limite_imovel")"
+  SEQ_START="${SEQ_START//$'\n'/}"
+  SEQ_END=$(( SEQ_START + AOI_COUNT - 1 ))
+else
+  SEQ_START=1
+  SEQ_END=$AOI_COUNT
+  info "Modo Criar/Substituir: truncating geo.limite_imovel..."
+  psql_exec -c "TRUNCATE TABLE geo.limite_imovel;"
+fi
+ensure_limite_imovel_schema
 mark_stage "truncate"
+
+info "Modo $(aoi_mode_label "$AOI_MODE") (mode=$AOI_MODE); existentes=${EXISTING_ROWS:-0}; seq ${SEQ_START}..${SEQ_END}."
 
 emit_load_sql() {
   cat <<SQL
@@ -224,7 +496,8 @@ SELECT
         anchor.pt,
         ${FAKE_SOURCE_SEED},
         g.ord,
-        ${COMPLEX_MAX_VERTICES}
+        ${COMPLEX_MAX_VERTICES},
+        ${COMPLEX_MIN_VERTICES}
     ) AS geom
 FROM generate_series(1, ${COMPLEX_TEMPLATES}) AS g(ord)
 CROSS JOIN pg_temp.aoi_brasil AS pais
@@ -277,16 +550,17 @@ geo_sample.complex_polygon(
                         anchor.pt,
                         ${FAKE_SOURCE_SEED},
                         g.imovel_seq,
-                        ${COMPLEX_MAX_VERTICES}
+                        ${COMPLEX_MAX_VERTICES},
+                        ${COMPLEX_MIN_VERTICES}
                     )
 SQL
 )
   fi
 
-  local from=1 to
-  while (( from <= AOI_COUNT )); do
+  local from=$SEQ_START to
+  while (( from <= SEQ_END )); do
     to=$(( from + BATCH_SIZE - 1 ))
-    (( to > AOI_COUNT )) && to=$AOI_COUNT
+    (( to > SEQ_END )) && to=$SEQ_END
     cat <<SQL
 
 \\echo [INFO] batch ${from}-${to}
@@ -501,6 +775,196 @@ SQL
   done
 }
 
+emit_update_sql() {
+  cat <<SQL
+\\set ON_ERROR_STOP on
+DROP TABLE IF EXISTS geo_sample.aoi_touch_keys;
+CREATE TABLE geo_sample.aoi_touch_keys (cd_imovel varchar(64) PRIMARY KEY);
+
+WITH picked AS (
+    SELECT i.ctid AS row_id
+    FROM geo.limite_imovel AS i
+    ORDER BY geo_sample.seeded_fraction(
+        substring(i.cd_imovel FROM 4)::bigint,
+        ${FAKE_SOURCE_SEED},
+        'aoi_update_pick'
+    )
+    LIMIT ${AOI_COUNT}
+),
+upd AS (
+    UPDATE geo.limite_imovel AS i
+    SET geom = ST_SetSRID(
+            ST_Multi(
+                ST_CollectionExtract(
+                    ST_MakeValid(ST_Buffer(i.geom::geography, 15)::geometry),
+                    3
+                )
+            ),
+            4674
+        )::geometry(MultiPolygon, 4674),
+        dt_atualizacao = now()
+    FROM picked AS p
+    WHERE i.ctid = p.row_id
+      AND i.geom IS NOT NULL
+      AND NOT ST_IsEmpty(i.geom)
+    RETURNING i.cd_imovel
+)
+INSERT INTO geo_sample.aoi_touch_keys (cd_imovel)
+SELECT cd_imovel FROM upd;
+SQL
+}
+
+link_mun_scope_tail() {
+  if [[ "$AOI_MODE" == append ]]; then
+    echo "WHERE substring(i.cd_imovel FROM 4)::bigint BETWEEN ${SEQ_START} AND ${SEQ_END}"
+  elif [[ "$AOI_MODE" == update ]]; then
+    echo "WHERE i.cd_imovel IN (SELECT cd_imovel FROM geo_sample.aoi_touch_keys)"
+  fi
+}
+
+run_car_layers() {
+  local car_where="WHERE b.geom IS NOT NULL AND NOT ST_IsEmpty(b.geom)"
+  if [[ "$AOI_MODE" == append ]]; then
+    car_where="WHERE substring(b.cd_imovel FROM 4)::bigint BETWEEN ${SEQ_START} AND ${SEQ_END}
+  AND b.geom IS NOT NULL AND NOT ST_IsEmpty(b.geom)"
+  elif [[ "$AOI_MODE" == update ]]; then
+    car_where="WHERE b.cd_imovel IN (SELECT cd_imovel FROM geo_sample.aoi_touch_keys)
+  AND b.geom IS NOT NULL AND NOT ST_IsEmpty(b.geom)"
+  fi
+
+  psql_exec <<SQL
+CREATE TABLE IF NOT EXISTS geo.area_consolidada (
+    cd_feicao varchar(64) PRIMARY KEY,
+    cd_imovel varchar(64) NOT NULL,
+    dt_criacao timestamptz NOT NULL,
+    geom geometry(MultiPolygon, 4674)
+);
+CREATE TABLE IF NOT EXISTS geo.vegetacao_nativa (
+    cd_feicao varchar(64) PRIMARY KEY,
+    cd_imovel varchar(64) NOT NULL,
+    dt_criacao timestamptz NOT NULL,
+    geom geometry(MultiPolygon, 4674)
+);
+CREATE TABLE IF NOT EXISTS geo.rio (
+    cd_feicao varchar(64) PRIMARY KEY,
+    cd_imovel varchar(64) NOT NULL,
+    dt_criacao timestamptz NOT NULL,
+    geom geometry(MultiPolygon, 4674)
+);
+SQL
+
+  if [[ "$AOI_MODE" == create-replace ]]; then
+    psql_exec <<SQL
+DROP TABLE IF EXISTS geo.rio;
+CREATE TABLE geo.rio (
+    cd_feicao varchar(64) PRIMARY KEY,
+    cd_imovel varchar(64) NOT NULL,
+    dt_criacao timestamptz NOT NULL,
+    geom geometry(MultiPolygon, 4674)
+);
+TRUNCATE TABLE geo.area_consolidada, geo.vegetacao_nativa, geo.rio;
+SQL
+  elif [[ "$AOI_MODE" == update ]]; then
+    psql_exec <<'SQL'
+DELETE FROM geo.area_consolidada AS t
+WHERE t.cd_imovel IN (SELECT cd_imovel FROM geo_sample.aoi_touch_keys);
+DELETE FROM geo.vegetacao_nativa AS t
+WHERE t.cd_imovel IN (SELECT cd_imovel FROM geo_sample.aoi_touch_keys);
+DELETE FROM geo.rio AS t
+WHERE t.cd_imovel IN (SELECT cd_imovel FROM geo_sample.aoi_touch_keys);
+SQL
+  fi
+
+  psql_exec <<SQL
+CREATE TEMP TABLE aoi_car_parts AS
+SELECT
+    b.cd_imovel,
+    b.dt_criacao,
+    CASE
+        WHEN clipped.rio IS NULL OR ST_IsEmpty(clipped.rio) THEN NULL
+        ELSE ST_Multi(ST_CollectionExtract(ST_MakeValid(clipped.rio), 3))::geometry(MultiPolygon, 4674)
+    END AS rio,
+    CASE
+        WHEN land.consolidada IS NULL OR ST_IsEmpty(land.consolidada) THEN NULL
+        ELSE ST_Multi(ST_CollectionExtract(ST_MakeValid(land.consolidada), 3))::geometry(MultiPolygon, 4674)
+    END AS consolidada,
+    CASE
+        WHEN land.vegetacao IS NULL OR ST_IsEmpty(land.vegetacao) THEN NULL
+        ELSE ST_Multi(ST_CollectionExtract(ST_MakeValid(land.vegetacao), 3))::geometry(MultiPolygon, 4674)
+    END AS vegetacao
+FROM geo.limite_imovel AS b
+CROSS JOIN LATERAL (
+    SELECT
+        ST_XMin(env.box) AS x0,
+        ST_YMin(env.box) AS y0,
+        ST_XMax(env.box) AS x1,
+        ST_YMax(env.box) AS y1,
+        ST_PointOnSurface(b.geom) AS centro
+    FROM (SELECT ST_Envelope(b.geom) AS box) AS env
+) AS box
+CROSS JOIN LATERAL (
+    SELECT geo_sample.seeded_fraction(
+        substring(b.cd_imovel FROM 4)::bigint,
+        ${FAKE_SOURCE_SEED},
+        'rio'
+    ) * 2 * pi() AS rad
+) AS az
+CROSS JOIN LATERAL (
+    SELECT ST_Distance(
+        ST_SetSRID(ST_MakePoint(box.x0, box.y0), 4674)::geography,
+        ST_SetSRID(ST_MakePoint(box.x1, box.y1), 4674)::geography
+    ) AS alcance
+) AS span
+CROSS JOIN LATERAL (
+    SELECT ST_SetSRID(ST_MakeLine(
+        ST_Project(box.centro::geography, span.alcance, az.rad)::geometry,
+        ST_Project(box.centro::geography, span.alcance, az.rad + pi())::geometry
+    ), 4674) AS geom
+) AS eixo
+CROSS JOIN LATERAL (
+    SELECT ST_Intersection(
+        b.geom,
+        ST_SetSRID(ST_Buffer(eixo.geom::geography, 5)::geometry, 4674)
+    ) AS rio
+) AS clipped
+CROSS JOIN LATERAL (
+    SELECT
+        ST_Difference(
+            ST_ClipByBox2D(b.geom, ST_MakeEnvelope(box.x0, box.y0, (box.x0 + box.x1) / 2, box.y1, 4674)),
+            clipped.rio
+        ) AS consolidada,
+        ST_Difference(
+            ST_ClipByBox2D(b.geom, ST_MakeEnvelope((box.x0 + box.x1) / 2, box.y0, box.x1, box.y1, 4674)),
+            clipped.rio
+        ) AS vegetacao
+) AS land
+${car_where};
+
+INSERT INTO geo.area_consolidada (cd_feicao, cd_imovel, dt_criacao, geom)
+SELECT cd_imovel || '-AC', cd_imovel, dt_criacao, consolidada
+FROM aoi_car_parts
+WHERE consolidada IS NOT NULL AND NOT ST_IsEmpty(consolidada);
+
+INSERT INTO geo.vegetacao_nativa (cd_feicao, cd_imovel, dt_criacao, geom)
+SELECT cd_imovel || '-VN', cd_imovel, dt_criacao, vegetacao
+FROM aoi_car_parts
+WHERE vegetacao IS NOT NULL AND NOT ST_IsEmpty(vegetacao);
+
+INSERT INTO geo.rio (cd_feicao, cd_imovel, dt_criacao, geom)
+SELECT cd_imovel || '-RIO', cd_imovel, dt_criacao, rio
+FROM aoi_car_parts
+WHERE rio IS NOT NULL AND NOT ST_IsEmpty(rio);
+
+CREATE INDEX IF NOT EXISTS area_consolidada_geom_gix ON geo.area_consolidada USING GIST (geom);
+CREATE INDEX IF NOT EXISTS area_consolidada_cd_imovel_idx ON geo.area_consolidada (cd_imovel);
+CREATE INDEX IF NOT EXISTS vegetacao_nativa_geom_gix ON geo.vegetacao_nativa USING GIST (geom);
+CREATE INDEX IF NOT EXISTS vegetacao_nativa_cd_imovel_idx ON geo.vegetacao_nativa (cd_imovel);
+CREATE INDEX IF NOT EXISTS rio_geom_gix ON geo.rio USING GIST (geom);
+CREATE INDEX IF NOT EXISTS rio_cd_imovel_idx ON geo.rio (cd_imovel);
+DROP TABLE aoi_car_parts;
+SQL
+}
+
 EXHIBITION_SQL="$CORE_DIR/config/db/seed/quickstart/01_territory_exhibition.sql"
 [[ -f "$EXHIBITION_SQL" ]] || fail "Missing simple Brazil ring: $EXHIBITION_SQL"
 BRASIL_WKT="$(EXHIBITION_SQL="$EXHIBITION_SQL" python3 -c '
@@ -523,19 +987,30 @@ NOME_COR_N="$(count_words "$SCRIPT_DIR/data/cores.csv")"
 (( NOME_TERRA_N > 0 && NOME_AVE_N > 0 && NOME_ADJ_N > 0 && NOME_COR_N > 0 )) \
   || fail "Name CSVs in $SCRIPT_DIR/data are empty"
 
-info "Loading ${AOI_COUNT} properties (seed=${FAKE_SOURCE_SEED}, batch=${BATCH_SIZE}, complex_pct=${COMPLEX_PCT}, complex_max_vertices=${COMPLEX_MAX_VERTICES}, complex_templates=${COMPLEX_TEMPLATES}, link_mun=${LINK_MUN})..."
-{
-  emit_nome_sql
-  emit_load_sql
-} | psql_exec
-mark_stage "load"
+if [[ "$AOI_MODE" == update ]]; then
+  info "Atualizar ${AOI_COUNT} imóveis (seed=${FAKE_SOURCE_SEED}, expansão +15 m, link_mun=${LINK_MUN}, car_layers=${CAR_LAYERS})..."
+  emit_update_sql | psql_exec
+  ROWS_TOUCHED="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo_sample.aoi_touch_keys")"
+  ROWS_TOUCHED="${ROWS_TOUCHED//$'\n'/}"
+  [[ "${ROWS_TOUCHED:-0}" -gt 0 ]] || fail "Modo Atualizar: nenhum imóvel foi atualizado (geometria inválida?)."
+  mark_stage "load"
+else
+  info "Loading ${AOI_COUNT} properties (mode=${AOI_MODE}, seed=${FAKE_SOURCE_SEED}, batch=${BATCH_SIZE}, complex_pct=${COMPLEX_PCT}, complex_min_vertices=${COMPLEX_MIN_VERTICES}, complex_max_vertices=${COMPLEX_MAX_VERTICES}, complex_templates=${COMPLEX_TEMPLATES}, link_mun=${LINK_MUN}, car_layers=${CAR_LAYERS}, seq=${SEQ_START}..${SEQ_END})..."
+  {
+    emit_nome_sql
+    emit_load_sql
+  } | psql_exec
+  ROWS_TOUCHED="$AOI_COUNT"
+  mark_stage "load"
+fi
 
 # One pass after every geometry exists. The municipality GiST answers the centroid;
 # rows whose center misses every municipality keep the synthetic code and letters.
 LINKED_N=0
 if [[ "$LINK_MUN" == 1 ]]; then
   info "Linking properties to the municipality that contains the centroid..."
-  LINKED_N="$(psql_exec -t -A <<'SQL'
+  LINK_MUN_TAIL="$(link_mun_scope_tail)"
+  LINKED_N="$(psql_exec -t -A <<SQL
 WITH hit AS (
     SELECT i.ctid AS row_id, m.cd_mun, m.sigla_uf
     FROM geo.limite_imovel AS i
@@ -550,6 +1025,7 @@ WITH hit AS (
         ORDER BY mun.cd_mun
         LIMIT 1
     ) AS m
+    ${LINK_MUN_TAIL}
 ),
 upd AS (
     UPDATE geo.limite_imovel AS i
@@ -566,6 +1042,24 @@ SQL
 fi
 mark_stage "link_mun"
 
+# Box cut is cheaper than ST_Split. The river is a 10 m wide corridor
+# (5 m each side of an axis that crosses the property). The stored
+# geometry is that buffer clipped to the property, so it does not stick out.
+CAR_AC_N=0
+CAR_VN_N=0
+CAR_RIO_N=0
+if [[ "$CAR_LAYERS" == 1 ]]; then
+  info "Building AREA_CONSOLIDADA, VEGETACAO_NATIVA and RIO..."
+  run_car_layers
+  CAR_AC_N="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.area_consolidada")"
+  CAR_VN_N="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.vegetacao_nativa")"
+  CAR_RIO_N="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.rio")"
+  CAR_AC_N="${CAR_AC_N//$'\n'/}"
+  CAR_VN_N="${CAR_VN_N//$'\n'/}"
+  CAR_RIO_N="${CAR_RIO_N//$'\n'/}"
+fi
+mark_stage "car_layers"
+
 info "Indexes on geo.limite_imovel..."
 psql_exec <<'SQL'
 CREATE INDEX IF NOT EXISTS limite_imovel_geom_gix ON geo.limite_imovel USING GIST (geom);
@@ -579,29 +1073,41 @@ mark_stage "indexes"
 
 ROW_COUNT="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.limite_imovel")"
 UPDATED="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.limite_imovel WHERE dt_atualizacao IS NOT NULL")"
-COMPLEX_N="$(psql_exec -t -A -c "SELECT coalesce(n, 0)::text FROM geo_sample.aoi_load_stats WHERE kind = 'complex'")"
-FALLBACK_N="$(psql_exec -t -A -c "SELECT coalesce(n, 0)::text FROM geo_sample.aoi_load_stats WHERE kind = 'complex_fallback'")"
-BUFFER_N="$(psql_exec -t -A -c "SELECT coalesce(n, 0)::text FROM geo_sample.aoi_load_stats WHERE kind = 'buffer'")"
-COMPLEX_N="${COMPLEX_N:-0}"
-FALLBACK_N="${FALLBACK_N:-0}"
-BUFFER_N="${BUFFER_N:-0}"
-
+COMPLEX_N=0
+FALLBACK_N=0
+BUFFER_N=0
 PAIS_MS=0
-POINT_N=0; POINT_MS=0
-BUFFER_STAGE_N=0; BUFFER_STAGE_MS=0
-COMPLEX_STAGE_N=0; COMPLEX_STAGE_MS=0
-while IFS=$'\t' read -r stage n ms; do
-  [[ -z "${stage:-}" ]] && continue
-  case "$stage" in
-    pais) PAIS_MS=$ms ;;
-    point) POINT_N=$n; POINT_MS=$ms ;;
-    buffer) BUFFER_STAGE_N=$n; BUFFER_STAGE_MS=$ms ;;
-    complex) COMPLEX_STAGE_N=$n; COMPLEX_STAGE_MS=$ms ;;
-  esac
-done < <(psql_exec -t -A -F $'\t' -c "SELECT stage, n, ms FROM geo_sample.aoi_stage_time")
+POINT_N=0
+POINT_MS=0
+BUFFER_STAGE_N=0
+BUFFER_STAGE_MS=0
+COMPLEX_STAGE_N=0
+COMPLEX_STAGE_MS=0
+PER_ROW_MS=0
+EST_100K=0
+EST_1M=0
+EST_10M=0
 
-info "Stage times (inside the load):"
-psql_exec -c "
+if [[ "$AOI_MODE" != update ]]; then
+  COMPLEX_N="$(psql_exec -t -A -c "SELECT coalesce(n, 0)::text FROM geo_sample.aoi_load_stats WHERE kind = 'complex'")"
+  FALLBACK_N="$(psql_exec -t -A -c "SELECT coalesce(n, 0)::text FROM geo_sample.aoi_load_stats WHERE kind = 'complex_fallback'")"
+  BUFFER_N="$(psql_exec -t -A -c "SELECT coalesce(n, 0)::text FROM geo_sample.aoi_load_stats WHERE kind = 'buffer'")"
+  COMPLEX_N="${COMPLEX_N:-0}"
+  FALLBACK_N="${FALLBACK_N:-0}"
+  BUFFER_N="${BUFFER_N:-0}"
+
+  while IFS=$'\t' read -r stage n ms; do
+    [[ -z "${stage:-}" ]] && continue
+    case "$stage" in
+      pais) PAIS_MS=$ms ;;
+      point) POINT_N=$n; POINT_MS=$ms ;;
+      buffer) BUFFER_STAGE_N=$n; BUFFER_STAGE_MS=$ms ;;
+      complex) COMPLEX_STAGE_N=$n; COMPLEX_STAGE_MS=$ms ;;
+    esac
+  done < <(psql_exec -t -A -F $'\t' -c "SELECT stage, n, ms FROM geo_sample.aoi_stage_time")
+
+  info "Stage times (inside the load):"
+  psql_exec -c "
 SELECT stage,
        n AS rows,
        ms,
@@ -615,6 +1121,9 @@ ORDER BY CASE stage
     ELSE 9
 END;
 "
+else
+  info "Modo Atualizar: ${ROWS_TOUCHED} imóveis com geometria expandida em 15 m."
+fi
 
 psql_exec -c "
 SELECT count(*) AS total,
@@ -631,18 +1140,19 @@ ORDER BY status;
 "
 mark_stage "report"
 
-# Every row pays point+buffer. The configured percent also pays the complex polygon.
-EST_LINE="$(LC_NUMERIC=C awk \
-  -v rows="$POINT_N" -v point="$POINT_MS" -v buf="$BUFFER_STAGE_MS" \
-  -v cxn="$COMPLEX_STAGE_N" -v cx="$COMPLEX_STAGE_MS" \
-  -v pct="$COMPLEX_PCT_FRAC" \
-  'BEGIN {
-    if (rows+0 <= 0) { print "0 0 0 0"; exit }
-    per = (point + buf) / rows
-    if (cxn+0 > 0) per += (pct / 100.0) * (cx / cxn)
-    printf "%.1f %.0f %.0f %.0f\n", per, per * 100000 / 1000, per * 1000000 / 1000, per * 10000000 / 1000
-  }')"
-read -r PER_ROW_MS EST_100K EST_1M EST_10M <<<"$EST_LINE"
+if [[ "$AOI_MODE" != update ]]; then
+  EST_LINE="$(LC_NUMERIC=C awk \
+    -v rows="$POINT_N" -v point="$POINT_MS" -v buf="$BUFFER_STAGE_MS" \
+    -v cxn="$COMPLEX_STAGE_N" -v cx="$COMPLEX_STAGE_MS" \
+    -v pct="$COMPLEX_PCT_FRAC" \
+    'BEGIN {
+      if (rows+0 <= 0) { print "0 0 0 0"; exit }
+      per = (point + buf) / rows
+      if (cxn+0 > 0) per += (pct / 100.0) * (cx / cxn)
+      printf "%.1f %.0f %.0f %.0f\n", per, per * 100000 / 1000, per * 1000000 / 1000, per * 10000000 / 1000
+    }')"
+  read -r PER_ROW_MS EST_100K EST_1M EST_10M <<<"$EST_LINE"
+fi
 
 format_span() {
   local sec="${1%.*}"
@@ -657,8 +1167,10 @@ format_span() {
   fi
 }
 
-info "Per row about ${PER_ROW_MS} ms at complex_pct=${COMPLEX_PCT} and complex_max_vertices=${COMPLEX_MAX_VERTICES}."
-info "Estimate (same mix): 100k $(format_span "$EST_100K"), 1m $(format_span "$EST_1M"), 10m $(format_span "$EST_10M")."
+if [[ "$AOI_MODE" != update ]]; then
+  info "Per row about ${PER_ROW_MS} ms at complex_pct=${COMPLEX_PCT} and complex_min_vertices=${COMPLEX_MIN_VERTICES}, complex_max_vertices=${COMPLEX_MAX_VERTICES}."
+  info "Estimate (same mix): 100k $(format_span "$EST_100K"), 1m $(format_span "$EST_1M"), 10m $(format_span "$EST_10M")."
+fi
 
 END_TS="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 END_EPOCH="$(date +%s)"
@@ -669,17 +1181,24 @@ mkdir -p "$(dirname "$MANIFEST")"
 {
   echo '{'
   echo "  \"phase\": \"B\","
+  echo "  \"mode\": \"$AOI_MODE\","
+  echo "  \"mode_label\": \"$(aoi_mode_label "$AOI_MODE")\","
   echo "  \"started_at\": \"$START_TS\","
   echo "  \"finished_at\": \"$END_TS\","
   echo "  \"duration_sec\": $DURATION,"
   echo "  \"seed\": $FAKE_SOURCE_SEED,"
   echo "  \"requested_count\": $AOI_COUNT,"
+  echo "  \"rows_touched\": ${ROWS_TOUCHED:-0},"
+  echo "  \"seq_start\": ${SEQ_START:-1},"
+  echo "  \"seq_end\": ${SEQ_END:-0},"
+  echo "  \"total_row_count\": ${ROW_COUNT:-0},"
   echo "  \"inserted_count\": ${ROW_COUNT:-0},"
   echo "  \"rows_with_dt_atualizacao\": ${UPDATED:-0},"
   echo "  \"geom_method\": \"$GEOM_METHOD\","
   echo "  \"srid\": 4674,"
   echo "  \"batch_size\": $BATCH_SIZE,"
   echo "  \"complex_pct\": $COMPLEX_PCT_FRAC,"
+  echo "  \"complex_min_vertices\": $COMPLEX_MIN_VERTICES,"
   echo "  \"complex_max_vertices\": $COMPLEX_MAX_VERTICES,"
   echo "  \"complex_templates\": $COMPLEX_TEMPLATES,"
   echo "  \"complex_count\": ${COMPLEX_N:-0},"
@@ -687,6 +1206,10 @@ mkdir -p "$(dirname "$MANIFEST")"
   echo "  \"buffer_count\": ${BUFFER_N:-0},"
   echo "  \"link_mun\": $([[ "$LINK_MUN" == 1 ]] && echo true || echo false),"
   echo "  \"link_mun_count\": ${LINKED_N:-0},"
+  echo "  \"car_layers\": $([[ "$CAR_LAYERS" == 1 ]] && echo true || echo false),"
+  echo "  \"car_area_consolidada_count\": ${CAR_AC_N:-0},"
+  echo "  \"car_vegetacao_nativa_count\": ${CAR_VN_N:-0},"
+  echo "  \"car_rio_count\": ${CAR_RIO_N:-0},"
   echo "  \"ms_per_row_estimate\": ${PER_ROW_MS:-0},"
   echo "  \"estimate_sec\": {\"100k\": ${EST_100K:-0}, \"1m\": ${EST_1M:-0}, \"10m\": ${EST_10M:-0}},"
   echo "  \"timings_ms\": {"
@@ -694,6 +1217,7 @@ mkdir -p "$(dirname "$MANIFEST")"
   echo "    \"truncate\": ${TIMING_MS[truncate]:-0},"
   echo "    \"load\": ${TIMING_MS[load]:-0},"
   echo "    \"link_mun\": ${TIMING_MS[link_mun]:-0},"
+  echo "    \"car_layers\": ${TIMING_MS[car_layers]:-0},"
   echo "    \"indexes\": ${TIMING_MS[indexes]:-0},"
   echo "    \"report\": ${TIMING_MS[report]:-0},"
   echo "    \"pais\": ${PAIS_MS:-0},"
@@ -705,8 +1229,18 @@ mkdir -p "$(dirname "$MANIFEST")"
   echo '}'
 } >"$MANIFEST"
 
-ok "geo.limite_imovel: ${ROW_COUNT} rows (requested ${AOI_COUNT}; buffer=${BUFFER_N}, complex=${COMPLEX_N}, fallback=${FALLBACK_N}; link_mun=${LINK_MUN}, linked=${LINKED_N})."
+case "$AOI_MODE" in
+  create-replace)
+    ok "modo Criar/Substituir: ${ROW_COUNT} linhas (pedido ${AOI_COUNT}; buffer=${BUFFER_N}, complex=${COMPLEX_N}, fallback=${FALLBACK_N}; link_mun=${LINK_MUN}, linked=${LINKED_N}; car_layers=${CAR_LAYERS}, consolidada=${CAR_AC_N}, vegetacao=${CAR_VN_N}, rio=${CAR_RIO_N})."
+    if (( ROW_COUNT < AOI_COUNT )); then
+      info "Warning: $(( AOI_COUNT - ROW_COUNT )) rows skipped (invalid or empty geometry)."
+    fi
+    ;;
+  append)
+    ok "modo Acrescentar: +${ROWS_TOUCHED} novos (total ${ROW_COUNT}; seq ${SEQ_START}..${SEQ_END}; link_mun linked=${LINKED_N}; car consolidada=${CAR_AC_N})."
+  ;;
+  update)
+    ok "modo Atualizar: ${ROWS_TOUCHED} imóveis expandidos (+15 m; total ${ROW_COUNT}; link_mun linked=${LINKED_N}; car consolidada=${CAR_AC_N})."
+  ;;
+esac
 ok "Manifest: $MANIFEST"
-if (( ROW_COUNT < AOI_COUNT )); then
-  info "Warning: $(( AOI_COUNT - ROW_COUNT )) rows skipped (invalid or empty geometry)."
-fi

@@ -64,7 +64,7 @@ Com malhas carregadas e o container ativo:
 ./scripts/fake-source/generate-geom-samples.sh
 ```
 
-Gera **1 000** polígonos (método **buffer**, seed padrão `424242`):
+Gera **1 000** polígonos (método **buffer**, seed padrão `112233`):
 
 - `cache/geom-samples/buffer/samples.geojson`
 - `cache/geom-samples/manifest.json`
@@ -79,36 +79,44 @@ Abra o GeoJSON no QGIS ou [geojson.io](https://geojson.io) antes da Fase B.
 
 Malhas carregadas:
 
+Sem argumentos, o script pergunta o **modo**, a quantidade e as demais escolhas. A estimativa de tempo (exceto no modo Atualizar) soma **15 s fixos** (geração dos 100 moldes) ao restante medido com 5.000 imóveis (24 s a 0% complexo e 4 min 27 s a 100% no total), proporcional à quantidade. Nas flags, `--count` é obrigatório e não tem quantidade padrão; `--mode` padrão é `create-replace` (alias `replace`).
+
+| Modo (`--mode`) | Nome | O que faz |
+|-----------------|------|-----------|
+| `create-replace` | Criar/Substituir | Esvazia `geo.limite_imovel` e as feições CAR; gera `--count` imóveis do zero. |
+| `append` | Acrescentar | Mantém os existentes; insere `--count` novos (sequência após o maior `cd_imovel`). |
+| `update` | Atualizar | Sorteia `--count` imóveis (semente), expande a geometria em **15 m**, define `dt_atualizacao = now()`. |
+
+Um modo por execução. `--count` significa: total no Criar/Substituir; novos no Acrescentar; atualizados no Atualizar.
+
 ```bash
-./scripts/fake-source/generate-fake-aoi.sh --preset 100k
-# ou: --count 50000 --seed 424242 --batch-size 5000
+./scripts/fake-source/generate-fake-aoi.sh --mode create-replace --count 10000
+./scripts/fake-source/generate-fake-aoi.sh --mode append --count 2000
+./scripts/fake-source/generate-fake-aoi.sh --mode update --count 500
+# sem feições do imóvel e sem moldes:
+./scripts/fake-source/generate-fake-aoi.sh --mode create-replace --count 10000 --no-car-layers --complex-templates 0
 ```
 
-| Preset | Imóveis |
-|--------|---------|
-| `100k` | 100 000 |
-| `1m` | 1 000 000 |
-| `10m` | 10 000 000 |
-
-- **Geometria:** buffer (200–1 000 m) num ponto uniforme dentro do anel de 500 vértices de `config/db/seed/quickstart/01_territory_exhibition.sql`. O sorteio usa a caixa desse anel e descarta o ponto que cai fora. O círculo não é recortado na costa. Com `--complex-pct P`, essa fração (fixa pela semente) tenta um contorno em degraus: diâmetro 500 m–5 km, 0–6 espinhos, vértices pares entre 80 e `--complex-max-vertices` (padrão 900). Anel inválido volta a ser buffer, e só nesse caso o buffer é calculado. Com `--complex-templates N`, a carga desenha N moldes uma vez e desloca uma cópia até o centro de cada imóvel complexo.
+- **Geometria:** buffer (200–1 000 m) num ponto uniforme dentro do anel de 500 vértices de `config/db/seed/quickstart/01_territory_exhibition.sql`. O sorteio usa a caixa desse anel e descarta o ponto que cai fora. O círculo não é recortado na costa. Com `--complex-pct P`, essa fração (fixa pela semente) tenta um contorno em degraus: diâmetro 500 m–5 km, 0–6 espinhos. O contorno grosso fica em 80 vértices. O alvo sorteado, par, vai de `--complex-min-vertices` (padrão 5000) até `--complex-max-vertices` (padrão 15000) e o máximo é o teto gravado, inclusive o ponto que fecha o anel. O que sobra vira uma onda em cada reta: os cantos ficam no lugar e os pontos do meio oscilam para dentro e para fora, com amplitude pequena o bastante para a borda não dobrar sobre si mesma. Se o anel cruzar, a mesma onda é desenhada de novo com metade da altura e, ainda cruzando, com os vértices em cima da reta. Só se o contorno grosso também falhar é que volta a ser buffer, e só nesse caso o buffer é calculado. Com `--complex-templates N` (padrão 100), a carga desenha N moldes já com essa onda e só desloca uma cópia até o centro de cada imóvel complexo. `0` desenha cada imóvel sozinho.
 - **Exemplo:** `./scripts/fake-source/generate-fake-aoi.sh --count 15000 --complex-pct 10 --complex-max-vertices 360`
-- **PK:** `QK-000000012345`. As duas letras são sorteadas pela semente (A–Z). `cd_mun` é o sequencial em 7 dígitos, não um código IBGE. Com `--link-mun`, o centro do imóvel busca o município: `cd_mun` vira o código IBGE e as duas letras viram a sigla da UF. Centro fora de todos os municípios mantém o código sintético. A flag vem desligada.
-- **Exemplo com município:** `./scripts/fake-source/generate-fake-aoi.sh --count 15000 --link-mun`
+- **PK:** `QK-000000012345`. As duas letras são sorteadas pela semente (A–Z). `cd_mun` é o sequencial em 7 dígitos, não um código IBGE. Por padrão o centro do imóvel busca o município: `cd_mun` vira o código IBGE e as duas letras viram a sigla da UF. Centro fora de todos os municípios mantém o código sintético. `--no-link-mun` deixa o código sequencial.
+- **Exemplo sem município:** `./scripts/fake-source/generate-fake-aoi.sh --count 15000 --no-link-mun`
 - **Nome:** `Fazenda Sabiá Exuberante Azul 42`. As palavras saem de `scripts/fake-source/data/` (terra, ave, adjetivo, cor) mais dois dígitos. A semente escolhe cada parte. O adjetivo entra com a inicial maiúscula. Nome repetido pode.
 - **Status:** `ATIVO` 70%, `PENDENTE` 15%, `SUSPENSO` 10%, `CANCELADO` 5%. A semente escolhe. Há índice em `status`.
+- **Feições do imóvel:** cada imóvel gera `geo.area_consolidada`, `geo.vegetacao_nativa` e `geo.rio`. O corte das áreas é a metade da caixa. O rio é o corredor de 10 m de largura que atravessa o imóvel e é cortado na borda, então não sai dele. Esse mesmo corredor sai das duas áreas. As camadas vêm ligadas. `--no-car-layers` desliga. O código da feição é o do imóvel com sufixo `-AC`, `-VN` ou `-RIO`.
 - **Datas:** `dt_criacao` aleatória nos últimos 5 anos; ~10 % com `dt_atualizacao` posterior.
 - **Índices:** `geom` (GiST), `cd_mun`, `status`, `dt_criacao`, `dt_atualizacao` (criados após a carga e, se pedida, após o vínculo com o município).
-- **Manifest:** `cache/run-manifest.json` (seed, contagens, duração e `timings_ms` de cada etapa). No fim o script imprime o tempo de helpers, truncate, carga, vínculo, índices e, dentro da carga, preparo do país, ponto, buffer e zigue-zague. Também projeta 100 mil, 1 milhão e 10 milhões com o mesmo percentual. Com `--link-mun`, grava `link_mun_count`.
+- **Manifest:** `cache/run-manifest.json` (seed, contagens, duração e `timings_ms` de cada etapa). No fim o script imprime o tempo de helpers, truncate, carga, vínculo, índices e, dentro da carga, preparo do país, ponto, buffer e onda. Também projeta 100 mil, 1 milhão e 10 milhões com o mesmo percentual. Com `--link-mun`, grava `link_mun_count`.
 
-Variáveis: `FAKE_AOI_COUNT`, `FAKE_AOI_BATCH_SIZE`, `FAKE_AOI_GEOM_METHOD` (só `buffer`), `FAKE_SOURCE_SEED`, `FAKE_AOI_COMPLEX_PCT` (padrão 0), `FAKE_AOI_COMPLEX_MAX_VERTICES` (padrão 900), `FAKE_AOI_COMPLEX_TEMPLATES` (padrão 0), `FAKE_AOI_LINK_MUN` (padrão 0).
+Variáveis: `FAKE_AOI_MODE` (padrão `create-replace`), `FAKE_AOI_BATCH_SIZE`, `FAKE_AOI_GEOM_METHOD` (só `buffer`), `FAKE_SOURCE_SEED` (padrão 112233), `FAKE_AOI_COMPLEX_PCT` (padrão 10), `FAKE_AOI_COMPLEX_MIN_VERTICES` (padrão 5000), `FAKE_AOI_COMPLEX_MAX_VERTICES` (padrão 15000), `FAKE_AOI_COMPLEX_TEMPLATES` (padrão 100), `FAKE_AOI_LINK_MUN` (padrão 1), `FAKE_AOI_CAR_LAYERS` (padrão 1). A quantidade não vem de variável: entra no menu ou em `--count`.
 
 O manifest também grava `complex_count`, `complex_fallback_count` e `buffer_count`. A contagem por tipo fica em `geo_sample.aoi_load_stats`.
 
-Recarregar só AOI: `TRUNCATE` implícito no script (malhas intactas).
+Recarregar só AOI do zero: modo **Criar/Substituir** (malhas IBGE intactas).
 
 ### Reprodutibilidade (segundo Postgres)
 
-Com **`seed`**, **`--count`** e **`--link-mun`** iguais, duas gerações com o **mesmo** `geo.municipio` devem produzir os mesmos dados (após o fix de ponto determinístico em `geo_sample.seeded_point_in`).
+Válido apenas para **`--mode create-replace`**. Com **`seed`**, **`--count`** e **`--link-mun`** iguais, duas gerações com o **mesmo** `geo.municipio` devem produzir os mesmos dados.
 
 ```bash
 ./scripts/fake-source/verify-aoi-reproducibility.sh 15000

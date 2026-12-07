@@ -13,7 +13,7 @@ MAIN_CONTAINER="dsp-source-fake-brasil"
 REPRO_CONTAINER="dsp-source-fake-brasil-repro"
 REPRO_PORT="${FAKE_BRASIL_SOURCE_REPRO_HOST_PORT:-20660}"
 AOI_COUNT="${1:-15000}"
-SEED="${FAKE_SOURCE_SEED:-424242}"
+SEED="${FAKE_SOURCE_SEED:-112233}"
 DUMP_DIR="$CACHE_DIR/repro-check"
 MAIN_FINGERPRINT="$DUMP_DIR/main-limite_imovel.fingerprint"
 REPRO_FINGERPRINT="$DUMP_DIR/repro-limite_imovel.fingerprint"
@@ -93,11 +93,11 @@ docker exec "$MAIN_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" \
 docker exec -i "$REPRO_CONTAINER" pg_restore -U "$DB_USER" -d "$DB_NAME" \
   --clean --if-exists <"$TERRITORIO_DUMP"
 
-info "Regenerate AOI on repro: count=$AOI_COUNT seed=$SEED..."
+info "Regenerate AOI on repro: count=$AOI_COUNT seed=$SEED (modo Criar/Substituir)..."
 FAKE_SOURCE_CONTAINER="$REPRO_CONTAINER" \
 FAKE_BRASIL_SOURCE_HOST_PORT="$REPRO_PORT" \
 FAKE_SOURCE_SEED="$SEED" \
-"$SCRIPT_DIR/generate-fake-aoi.sh" --count "$AOI_COUNT"
+"$SCRIPT_DIR/generate-fake-aoi.sh" --mode create-replace --count "$AOI_COUNT"
 
 info "Fingerprint on $REPRO_CONTAINER..."
 fingerprint_for "$REPRO_CONTAINER" >"$REPRO_FINGERPRINT"
