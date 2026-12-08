@@ -70,10 +70,11 @@
   },
   "profiles": {
     "smoke-aoi": {
-      "description": "Cinco imóveis: geometrias ruins, município órfão e data invertida.",
+      "description": "Imóveis com geometria NULL, vazia, inválida (bowtie), município órfão e data invertida.",
       "defects": [
         { "id": "aoi-geom-null", "count": 2 },
         { "id": "aoi-geom-empty", "count": 1 },
+        { "id": "aoi-geom-invalid", "count": 1 },
         { "id": "aoi-mun-orphan", "count": 1 },
         { "id": "aoi-dt-inverted", "count": 1 }
       ]
@@ -96,6 +97,7 @@
       "defects": [
         { "id": "aoi-geom-null", "count": 2 },
         { "id": "aoi-geom-empty", "count": 1 },
+        { "id": "aoi-geom-invalid", "count": 1 },
         { "id": "aoi-mun-orphan", "count": 1 },
         { "id": "aoi-dt-inverted", "count": 1 },
         { "id": "car-orphan-feicao", "count": 1 },

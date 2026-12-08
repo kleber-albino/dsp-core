@@ -117,7 +117,7 @@ Catálogo: [`defects/defects-catalog.json`](defects/defects-catalog.json). Manif
 
 | Perfil | Conteúdo resumido |
 |--------|-------------------|
-| `smoke-aoi` | 5 imóveis: 2× geom NULL, 1× EMPTY, 1× município órfão, 1× data invertida |
+| `smoke-aoi` | 6 imóveis: 2× geom NULL, 1× EMPTY, 1× bowtie, 1× município órfão, 1× data invertida |
 | `smoke-car` | Feição órfã, vegetação removida, área consolidada deslocada (exige feições na carga) |
 | `smoke-territory` | 1 município com geometria inválida (≥3 imóveis vinculados) |
 | `demo-misto` | União dos três perfis acima |
@@ -134,6 +134,7 @@ Catálogo: [`defects/defects-catalog.json`](defects/defects-catalog.json). Manif
 SELECT defect_id, count(*) FROM geo_sample.defect_apply_log GROUP BY 1 ORDER BY 1;
 SELECT count(*) FROM geo.limite_imovel WHERE geom IS NULL;              -- 2
 SELECT count(*) FROM geo.limite_imovel WHERE geom IS NOT NULL AND ST_IsEmpty(geom);  -- 1
+SELECT count(*) FROM geo.limite_imovel WHERE geom IS NOT NULL AND NOT ST_IsValid(geom);  -- 1 (bowtie)
 SELECT count(*) FROM geo.limite_imovel WHERE cd_mun = '9999999';       -- 1
 SELECT count(*) FROM geo.limite_imovel WHERE dt_atualizacao < dt_criacao;  -- 1
 ```

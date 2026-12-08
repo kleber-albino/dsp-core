@@ -54,18 +54,21 @@ compose_down() {
 }
 
 if [[ $ASSUME_YES -eq 0 ]]; then
-  if [[ ! -t 0 ]]; then
-    fail "Confirmação interativa necessária. Use --yes ou rode pelo menu fake-brasil.sh."
-  fi
   echo ""
   echo "Parar ${CONTAINER_NAME}."
   if [[ $WITH_VOLUMES -eq 1 ]]; then
-    echo "O volume Postgres será apagado; malhas e AOI precisam da opção 1 de novo."
+    echo "O volume Postgres sera apagado; malhas e AOI precisam da opcao 1 de novo."
   else
-    echo "Volume Postgres é mantido; subir de novo preserva os dados."
+    echo "Volume Postgres e mantido; subir de novo preserva os dados."
   fi
   answer=""
-  read -r -p "Continuar? [n]: " answer || exit 0
+  if [[ -r /dev/tty ]]; then
+    IFS= read -r -p "Continuar? [n]: " answer </dev/tty || exit 0
+  elif [[ -t 0 ]]; then
+    IFS= read -r -p "Continuar? [n]: " answer || exit 0
+  else
+    fail "Confirmacao interativa necessaria. Use --yes."
+  fi
   case "${answer:-n}" in
     s|S|y|Y|sim|yes) ;;
     *) info "Cancelado."; exit 0 ;;

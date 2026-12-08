@@ -13,6 +13,7 @@ MANIFEST="$CACHE_DIR/defect-run-manifest.json"
 
 PROFILE=""
 SEED="${FAKE_SOURCE_SEED}"
+CASES=""
 DRY_RUN=0
 IMOVEL_PICK_OFFSET=0
 
@@ -21,7 +22,7 @@ ok() { echo "[OK] $*"; }
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") --profile NAME [--seed S] [--dry-run]
+Usage: $(basename "$0") --profile NAME [--seed S] [--cases N] [--dry-run]
 
 Applies a defect profile from $CATALOG to the running fake source.
 Run after a clean generate-fake-aoi.sh load. Does not change dsp-job-data-migration.
@@ -36,6 +37,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --profile) PROFILE="$2"; shift 2 ;;
     --seed) SEED="$2"; shift 2 ;;
+    --cases) CASES="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) fail "Unknown argument: $1" ;;
@@ -44,6 +46,9 @@ done
 
 [[ -n "$PROFILE" ]] || fail "--profile is required. See --help."
 [[ -f "$CATALOG" ]] || fail "Missing catalog: $CATALOG"
+if [[ -n "$CASES" ]]; then
+  [[ "$CASES" =~ ^[0-9]+$ ]] && (( CASES > 0 )) || fail "--cases must be a positive integer"
+fi
 
 ensure_fake_source_postgres
 
@@ -60,7 +65,7 @@ if psql_exec -t -A -c "SELECT to_regclass('geo.area_consolidada')::text" | grep 
   CAR_AC_N="${CAR_AC_N//$'\n'/}"
 fi
 
-export PROFILE SEED CATALOG DRY_RUN IMOVEL_PICK_OFFSET ROWS_BEFORE CAR_AC_N
+export PROFILE SEED CATALOG DRY_RUN IMOVEL_PICK_OFFSET ROWS_BEFORE CAR_AC_N DEFECT_CASES="$CASES"
 export DEFECTS_DIR SQL_DIR FAKE_SOURCE_ROOT COMPOSE_DIR CACHE_DIR MANIFEST
 export CONTAINER_NAME DB_USER DB_NAME
 
@@ -96,14 +101,17 @@ if prof.get("requires_car_layers") and int(os.environ.get("CAR_AC_N", "0") or 0)
 fake_root = Path(os.environ["FAKE_SOURCE_ROOT"])
 sql_dir = Path(os.environ["SQL_DIR"])
 
-def docker_psql(sql: str) -> str:
+def docker_psql(sql: str, *, tuples_only: bool = False) -> str:
     container = os.environ["CONTAINER_NAME"]
     user = os.environ["DB_USER"]
     db = os.environ["DB_NAME"]
     if dry_run:
         return ""
+    cmd = ["docker", "exec", "-i", container, "psql", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", db]
+    if tuples_only:
+        cmd.extend(["-t", "-A", "-F", "\t"])
     proc = subprocess.run(
-        ["docker", "exec", "-i", container, "psql", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", db],
+        cmd,
         input=sql.encode(),
         capture_output=True,
     )
@@ -244,18 +252,29 @@ WHERE i.cd_imovel = l.entity_key
   AND i.cd_mun ~ '^[0-9]{7}$';
 """),
     "car-orphan-feicao": lambda c, salt: f"""
-INSERT INTO geo.area_consolidada (cd_feicao, cd_imovel, dt_criacao, geom)
-VALUES (
-    'ORPHAN-DEFECT-{seed}-' || lpad('{c}'::text, 3, '0'),
-    'ORPHAN-IMOVEL-NOT-IN-LIMITE',
-    now(),
-    ST_SetSRID(ST_GeomFromText('MULTIPOLYGON((( -48.1 -16.1, -48.09 -16.1, -48.09 -16.09, -48.1 -16.09, -48.1 -16.1 )))'), 4674)
-);
+WITH base AS (
+    SELECT coalesce(max(substring(cd_feicao from '-([0-9]+)$')::bigint), 0) AS m
+    FROM geo.area_consolidada
+    WHERE cd_feicao ~ ('^ORPHAN-DEFECT-{seed}-[0-9]+$')
+),
+ins AS (
+    INSERT INTO geo.area_consolidada (cd_feicao, cd_imovel, dt_criacao, geom)
+    SELECT
+        'ORPHAN-DEFECT-{seed}-' || (base.m + g.n)::text,
+        'ORPHAN-IMOVEL-NOT-IN-LIMITE-' || (base.m + g.n)::text,
+        now(),
+        ST_SetSRID(
+            ST_GeomFromText('MULTIPOLYGON((( -48.1 -16.1, -48.09 -16.1, -48.09 -16.09, -48.1 -16.09, -48.1 -16.1 )))'),
+            4674
+        )
+    FROM base, generate_series(1, {c}) AS g(n)
+    RETURNING cd_feicao
+)
 INSERT INTO geo_sample.defect_apply_log (defect_id, entity_type, entity_key, detail)
-VALUES (
-    'car-orphan-feicao', 'cd_feicao', 'ORPHAN-DEFECT-{seed}-' || lpad('{c}'::text, 3, '0'),
+SELECT
+    'car-orphan-feicao', 'cd_feicao', ins.cd_feicao,
     jsonb_build_object('cd_imovel', 'ORPHAN-IMOVEL-NOT-IN-LIMITE')
-);
+FROM ins;
 """,
     "car-missing-vegetacao": lambda c, salt: imovel_pick_sql(seed, salt, imovel_offset, c, """
 ,
@@ -306,7 +325,7 @@ ranked AS (
     FROM mun_counts AS mc
 ),
 chosen AS (
-    SELECT cd_mun FROM ranked WHERE rn = 1
+    SELECT cd_mun FROM ranked WHERE rn <= {c}
 ),
 upd AS (
     UPDATE geo.municipio AS m
@@ -316,16 +335,70 @@ upd AS (
     )
     FROM chosen AS c
     WHERE m.cd_mun = c.cd_mun
-    RETURNING m.cd_mun,
+    RETURNING m.cd_mun, m.nm_mun, m.sigla_uf,
         (SELECT count(*)::int FROM geo.limite_imovel AS i WHERE i.cd_mun = m.cd_mun) AS imoveis
+),
+logged AS (
+    INSERT INTO geo_sample.defect_apply_log (defect_id, entity_type, entity_key, detail)
+    SELECT
+        'mun-geom-invalid', 'cd_mun', u.cd_mun,
+        jsonb_build_object(
+            'imoveis_vinculados', u.imoveis,
+            'sigla_uf', u.sigla_uf,
+            'nm_mun', u.nm_mun
+        )
+    FROM upd AS u
+    RETURNING entity_key
 )
-INSERT INTO geo_sample.defect_apply_log (defect_id, entity_type, entity_key, detail)
-SELECT 'mun-geom-invalid', 'cd_mun', u.cd_mun, jsonb_build_object('imoveis_vinculados', u.imoveis)
-FROM upd AS u;
+SELECT u.cd_mun, u.nm_mun, u.sigla_uf FROM upd AS u ORDER BY u.cd_mun;
 """,
 }
 
+
+def parse_mun_psql_rows(stdout: str):
+    rows = []
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split("\t")
+        if len(parts) < 3:
+            continue
+        cd_mun, nm_mun, sigla = parts[0].strip(), parts[1].strip(), parts[2].strip()
+        if cd_mun.isdigit() and sigla:
+            rows.append({"cd_mun": cd_mun, "nm_mun": nm_mun, "sigla_uf": sigla})
+    return rows
+
+
+def scale_profile_defects(defect_items, target_cases: int):
+    if target_cases <= 0:
+        return defect_items
+    base = sum(int(x.get("count", 1)) for x in defect_items)
+    if base <= 0 or target_cases == base:
+        return [dict(x) for x in defect_items]
+    scaled = []
+    assigned = 0
+    n = len(defect_items)
+    for idx, item in enumerate(defect_items):
+        orig = int(item.get("count", 1))
+        if idx == n - 1:
+            cnt = target_cases - assigned
+        else:
+            cnt = max(1, round(orig * target_cases / base))
+        cnt = max(1, cnt)
+        assigned += cnt
+        scaled.append({"id": item["id"], "count": cnt})
+    total = sum(s["count"] for s in scaled)
+    if total != target_cases and scaled:
+        scaled[-1]["count"] = max(1, scaled[-1]["count"] + (target_cases - total))
+    return scaled
+
 defects = prof.get("defects", [])
+cases_raw = os.environ.get("DEFECT_CASES", "").strip()
+if cases_raw:
+    target_cases = int(cases_raw)
+    defects = scale_profile_defects(defects, target_cases)
+
 uses_imovel_pick = {
     "aoi-geom-null", "aoi-geom-empty", "aoi-geom-invalid", "aoi-mun-orphan",
     "aoi-dt-inverted", "aoi-status-unknown", "uf-sigla-mismatch",
@@ -344,16 +417,25 @@ for item in defects:
     salt = f"{profile}|{did}"
     sql = "BEGIN;\n" + handlers[did](count, salt) + "\nCOMMIT;\n"
     if dry_run:
-        APPLIED.append({"id": did, "count": count, "dry_run": True, "imovel_pick_offset": imovel_offset})
+        entry = {"id": did, "count": count, "dry_run": True, "imovel_pick_offset": imovel_offset}
+        if did == "mun-geom-invalid":
+            entry["municipios"] = []
+        APPLIED.append(entry)
     else:
-        docker_psql(sql)
-        APPLIED.append({"id": did, "count": count, "dry_run": False, "imovel_pick_offset": imovel_offset})
+        entry = {"id": did, "count": count, "dry_run": False, "imovel_pick_offset": imovel_offset}
+        if did == "mun-geom-invalid":
+            out = docker_psql(sql, tuples_only=True)
+            entry["municipios"] = parse_mun_psql_rows(out)
+        else:
+            docker_psql(sql)
+        APPLIED.append(entry)
     if did in uses_imovel_pick:
         imovel_offset += count
 
 result = {
     "profile": profile,
     "seed": seed,
+    "cases_requested": int(cases_raw) if cases_raw else None,
     "dry_run": dry_run,
     "defects_applied": APPLIED,
     "imovel_pick_offset_final": imovel_offset,
@@ -420,4 +502,26 @@ PY
 ROWS_AFTER="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.limite_imovel")"
 ROWS_AFTER="${ROWS_AFTER//$'\n'/}"
 info "geo.limite_imovel: ${ROWS_BEFORE} → ${ROWS_AFTER} linhas (defeitos não removem linhas)."
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  printf '%s' "$RESULT_JSON" | python3 -c '
+import json
+import sys
+
+data = json.load(sys.stdin)
+rows = []
+for item in data.get("defects_applied", []):
+    for m in item.get("municipios") or []:
+        rows.append(m)
+if not rows:
+    sys.exit(0)
+print("")
+print("  Municípios afetados (geometria inválida):")
+for m in rows:
+    nm = m.get("nm_mun") or "—"
+    print("    %s  %s  UF %s" % (m.get("cd_mun", "?"), nm, m.get("sigla_uf", "?")))
+print("")
+'
+fi
+
 ok "Perfil $PROFILE aplicado (seed=$SEED). Manifest: $MANIFEST"

@@ -10,6 +10,10 @@ readonly SRID="4674"
 FAKE_SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../lib/fake-source-env.sh
 source "$FAKE_SOURCE_ROOT/lib/fake-source-env.sh"
+if [[ "${FAKE_SOURCE_UI:-0}" == 1 ]]; then
+  # shellcheck source=../lib/fake-source-ui.sh
+  source "$FAKE_SOURCE_ROOT/lib/fake-source-ui.sh"
+fi
 
 DB_NAME="${FAKE_BRASIL_SOURCE_DB:-fake_brasil_source}"
 DB_USER="${FAKE_BRASIL_SOURCE_USER:-fake_brasil}"
@@ -22,8 +26,20 @@ GREEN='\033[0;32m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-info() { echo -e "${BLUE}[INFO]${NC} $*"; }
-ok() { echo -e "${GREEN}[OK]${NC} $*"; }
+info() {
+  if [[ "${FAKE_SOURCE_UI:-0}" == 1 ]]; then
+    echo "  $*"
+  else
+    echo -e "${BLUE}[INFO]${NC} $*"
+  fi
+}
+ok() {
+  if [[ "${FAKE_SOURCE_UI:-0}" == 1 ]]; then
+    :
+  else
+    echo -e "${GREEN}[OK]${NC} $*"
+  fi
+}
 fail() { echo -e "${RED}[ERRO]${NC} $*" >&2; exit 1; }
 
 require_cmd() {
@@ -145,8 +161,12 @@ main() {
     docker network create dsp_network
   fi
 
-  info "Build e subida do compose fake-source..."
-  docker compose -f "$COMPOSE_DIR/docker-compose.yml" build
+  info "Build e subida do compose fake-source (pode levar alguns minutos)..."
+  if [[ "${FAKE_SOURCE_UI:-0}" == 1 ]]; then
+    docker compose -f "$COMPOSE_DIR/docker-compose.yml" build --progress=plain
+  else
+    docker compose -f "$COMPOSE_DIR/docker-compose.yml" build
+  fi
   docker compose -f "$COMPOSE_DIR/docker-compose.yml" up -d
 
   wait_for_postgres
@@ -266,11 +286,22 @@ ALTER TABLE geo.pais ADD PRIMARY KEY (cd_pais);
 CREATE INDEX pais_geom_gix ON geo.pais USING GIST (geom);
 SQL
 
-  ok "Malhas carregadas."
-  echo ""
-  info "JDBC (host): jdbc:postgresql://localhost:${HOST_PORT}/${DB_NAME}"
-  info "JDBC (rede dsp): jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
-  info "Usuário/senha: ${DB_USER} / ${DB_PASSWORD}"
+  if [[ "${FAKE_SOURCE_UI:-0}" == 1 ]]; then
+    local n_pais n_uf n_mun
+    n_pais="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.pais")"
+    n_uf="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.unidade_federativa")"
+    n_mun="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.municipio")"
+    echo ""
+    ui_result_table3 "$(ui_fmt_int "$n_pais")" "$(ui_fmt_int "$n_uf")" "$(ui_fmt_int "$n_mun")"
+    echo ""
+    ui_success_stamp "Ambiente inicializado com sucesso!"
+  else
+    ok "Malhas carregadas."
+    echo ""
+    info "JDBC (host): jdbc:postgresql://localhost:${HOST_PORT}/${DB_NAME}"
+    info "JDBC (rede dsp): jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
+    info "Usuário/senha: ${DB_USER} / ${DB_PASSWORD}"
+  fi
 }
 
 main "$@"
