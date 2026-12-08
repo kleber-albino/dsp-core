@@ -1,6 +1,6 @@
-# Template DSP para a fonte JDBC fake Brasil.
-# Gerado/ajustado via scripts/fake-source (menu opção 6 ou generate-fake-adopter-config.sh).
-# Edite o YAML ativo ou rode o gerador de novo. Não chame apply daqui: use ./config.sh opção 1.
+# DSP template for the fake Brasil JDBC source.
+# Written by scripts/fake-source (menu option 6 or generate-fake-adopter-config.sh).
+# Edit the active YAML or run the generator again. Do not apply it from here: use ./config.sh option 1.
 
 environment:
   source_jdbc_url: jdbc:postgresql://dsp-source-fake-brasil:5432/fake_brasil_source

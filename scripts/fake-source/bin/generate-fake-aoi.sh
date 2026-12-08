@@ -7,7 +7,7 @@
 # status is a seeded label: 70% ATIVO, 15% PENDENTE, 10% SUSPENSO, 5% CANCELADO.
 # --complex-templates N builds N complex molds and moves a copy to each property center.
 # --car-layers splits each property into AREA_CONSOLIDADA and VEGETACAO_NATIVA and cuts a 10 m river.
-# Guided load: --guided (chamado pelo fake-brasil.sh). --count é obrigatório nas flags.
+# Guided load: --guided (called by fake-brasil.sh). --count is required when using flags.
 set -euo pipefail
 
 FAKE_SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -129,8 +129,8 @@ estimate_load_seconds() {
   }'
 }
 
-# Projeção pós-carga: fixo + parte proporcional à quantidade (como estimate_load_seconds),
-# calibrada com TIMING_MS desta execução e opções (link_mun, car_layers, etc.).
+# Post-load projection: a fixed part plus a part proportional to the count (like estimate_load_seconds),
+# calibrated with this run's TIMING_MS and options (link_mun, car_layers, and so on).
 projection_fixed_ms() {
   echo $(( ${TIMING_MS[helpers]:-0} + ${TIMING_MS[truncate]:-0} + ${TIMING_MS[indexes]:-0} + ${TIMING_MS[report]:-0} ))
 }
@@ -1221,7 +1221,7 @@ else
   mark_stage "load"
 fi
 
-# Vinculação municipal: centroide do imóvel dentro de geo.municipio (GiST).
+# Municipality link: the property centroid falls inside geo.municipio (GiST).
 LINKED_N=0
 if [[ "$LINK_MUN" == 1 ]]; then
   info "Linking properties to the municipality that contains the centroid..."

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Gera config/adopter/adopter-config.yaml a partir do template fake Brasil.
-# Não aplica o YAML aos repositórios irmãos; use ./config.sh opção 1.
+# Writes config/adopter/adopter-config.yaml from the fake Brasil template.
+# Does not apply the YAML to sibling repositories; use ./config.sh option 1.
 set -euo pipefail
 
 FAKE_SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

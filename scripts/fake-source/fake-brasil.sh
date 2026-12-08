@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Ponto único para a fonte JDBC fake Brasil: menu interativo e atalhos.
-# Scripts de tarefa ficam em bin/ (uso direto em CI ou automação).
+# Single entry point for the fake Brasil JDBC source: interactive menu and shortcuts.
+# Task scripts live in bin/ (direct use from CI or automation).
 set -euo pipefail
 
 FAKE_SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,7 +12,7 @@ source "$FAKE_SOURCE_ROOT/lib/fake-source-ui.sh"
 export FAKE_SOURCE_UI=1
 MENU_BIN="$FAKE_SOURCE_BIN_DIR"
 
-warn() { echo "[AVISO] $*" >&2; }
+warn() { echo "[WARN] $*" >&2; }
 
 ui_hint() {
   echo "  $1"
@@ -29,21 +29,21 @@ status_count_line() {
 
 show_status() {
   local state ready=0 row pais uf mun aoi linked ac vn rio defects rest
-  ui_subheader "Consultar status"
+  ui_subheader "Check status"
   if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-    state="rodando"
+    state="running"
   elif docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-    state="parado"
+    state="stopped"
   else
-    state="ausente"
+    state="absent"
   fi
   ui_summary_line "Container" "${CONTAINER_NAME} (${state})"
-  ui_summary_line "JDBC no host" "jdbc:postgresql://localhost:${HOST_PORT}/${DB_NAME}"
-  ui_summary_line "JDBC na rede Docker" "jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
-  ui_summary_line "Usuário" "${DB_USER}"
+  ui_summary_line "JDBC on the host" "jdbc:postgresql://localhost:${HOST_PORT}/${DB_NAME}"
+  ui_summary_line "JDBC on the Docker network" "jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
+  ui_summary_line "User" "${DB_USER}"
   echo ""
-  if [[ "$state" != rodando ]]; then
-    echo "  Postgres não está no ar. Use [1] Inicializar ambiente."
+  if [[ "$state" != running ]]; then
+    echo "  Postgres is not up. Use [1] Initialize environment."
     echo ""
     return 0
   fi
@@ -51,13 +51,13 @@ show_status() {
     ready=1
   fi
   if [[ "$ready" != 1 ]]; then
-    echo "  Container no ar, mas o banco ainda não aceita conexão."
+    echo "  The container is up, but the database is not accepting connections yet."
     echo ""
     return 0
   fi
-  # query_to_xml evita o erro de parse quando a relação ainda não existe
-  # (defect_apply_log só nasce ao injetar defeitos). O FROM direto falha no
-  # planejamento, mesmo no ramo ELSE do CASE.
+  # query_to_xml avoids a parse error when the relation does not exist yet
+  # (defect_apply_log is created only when defects are injected). A direct FROM
+  # fails at planning time, even in the ELSE branch of a CASE.
   row="$(
     psql_exec -t -A -c "
 WITH rels(ord, qualified, sql) AS (
@@ -85,41 +85,41 @@ FROM rels
   )"
   row="${row//$'\r'/}"
   if [[ -z "$row" ]]; then
-    echo "  Não foi possível ler as tabelas. Rode [1] Inicializar ambiente."
+    echo "  Could not read the tables. Run [1] Initialize environment."
     echo ""
     return 0
   fi
   IFS='|' read -r pais uf mun aoi linked ac vn rio defects rest <<<"$row"
   ui_divider
-  echo "  Malhas territoriais"
-  status_count_line "Países" "$pais"
-  status_count_line "Unidades federativas" "$uf"
-  status_count_line "Municípios" "$mun"
+  echo "  Territorial meshes"
+  status_count_line "Countries" "$pais"
+  status_count_line "Federative units" "$uf"
+  status_count_line "Municipalities" "$mun"
   echo ""
-  echo "  Imóveis (AOI)"
+  echo "  Properties (AOI)"
   status_count_line "Total" "$aoi"
-  status_count_line "Com município IBGE" "$linked"
+  status_count_line "With an IBGE municipality" "$linked"
   echo ""
-  echo "  Feições ambientais"
-  status_count_line "Área consolidada" "$ac"
-  status_count_line "Vegetação nativa" "$vn"
-  status_count_line "Rio" "$rio"
+  echo "  Environmental features"
+  status_count_line "Consolidated area" "$ac"
+  status_count_line "Native vegetation" "$vn"
+  status_count_line "River" "$rio"
   echo ""
-  echo "  Defeitos"
-  status_count_line "Registros no log" "$defects"
+  echo "  Defects"
+  status_count_line "Log rows" "$defects"
   ui_divider
   if [[ "${mun:-0}" == 0 ]]; then
     echo ""
-    echo "  Sem malhas. Use [1] Inicializar ambiente."
+    echo "  No meshes. Use [1] Initialize environment."
   elif [[ "${aoi:-0}" == 0 ]]; then
     echo ""
-    echo "  Sem imóveis. Use [2] Gerenciar imóveis (AOI)."
+    echo "  No properties. Use [2] Manage properties (AOI)."
   fi
   echo ""
 }
 
 run_init() {
-  ui_subheader "Inicializar ambiente"
+  ui_subheader "Initialize environment"
   ui_log_header
   "$MENU_BIN/generate-fake-source.sh"
 }
@@ -130,72 +130,73 @@ aoi_menu() {
 
 inject_menu() {
   local answer seed profile_desc profile default_cases cases_hint
-  ui_subheader "Injetar defeitos"
-  echo "  Aplica dados inválidos ou inconsistentes na fonte JDBC (laboratório)."
-  echo "  Use após uma carga AOI limpa."
+  ui_subheader "Inject defects"
+  echo "  Applies invalid or inconsistent data to the JDBC source (lab)."
+  echo "  Use it after a clean AOI load."
   echo ""
-  echo "  Perfis disponíveis:"
+  echo "  Available profiles:"
   echo ""
   echo "  [1] smoke-aoi"
-  echo "      Imóveis sorteados (semente; quantidade na pergunta seguinte): mix"
-  echo "      2 sem geometria, 1 polígono vazio, 1 geometria inválida (bowtie),"
-  echo "      1 município inexistente (9999999) e 1 data invertida — mesma proporção."
+  echo "      Sampled properties (seed; count is the next question): a mix of"
+  echo "      2 with no geometry, 1 empty polygon, 1 invalid geometry (bowtie),"
+  echo "      1 missing municipality (9999999), and 1 inverted date — same ratio."
   echo ""
   echo "  [2] smoke-car"
-  echo "      Exige feições na carga AOI: feição órfã sem pai, remove vegetação"
-  echo "      nativa de um imóvel e desloca área consolidada para fora do limite."
+  echo "      Requires features from the AOI load: an orphan feature with no parent,"
+  echo "      native vegetation removed from one property, and consolidated area"
+  echo "      shifted outside the boundary."
   echo ""
   echo "  [3] smoke-territory"
-  echo "      Um município com ≥3 imóveis ganha geometria inválida (bowtie)."
-  echo "      Para desfazer, reinicialize o ambiente (malhas IBGE), não só a AOI."
+  echo "      One municipality with at least 3 properties gets invalid geometry (bowtie)."
+  echo "      To undo it, reinitialize the environment (IBGE meshes), not only the AOI."
   echo ""
   echo "  [4] demo-misto"
-  echo "      Combina smoke-aoi, smoke-car e smoke-territory numa única execução."
+  echo "      Runs smoke-aoi, smoke-car, and smoke-territory in one pass."
   echo ""
-  ui_read_tty answer "Perfil" "1" || return 0
+  ui_read_tty answer "Profile" "1" || return 0
   case "${answer:-1}" in
     1)
       profile=smoke-aoi
-      profile_desc="smoke-aoi — geometria, município ou data ruins em imóveis sorteados"
+      profile_desc="smoke-aoi — bad geometry, municipality, or date on sampled properties"
       default_cases=6
-      cases_hint="Total de imóveis afetados (padrão do perfil: 6)."
+      cases_hint="Properties affected (profile default: 6)."
       ;;
     2)
       profile=smoke-car
-      profile_desc="smoke-car — inconsistências em feições CAR"
+      profile_desc="smoke-car — inconsistent CAR features"
       default_cases=3
-      cases_hint="Total de casos CAR (padrão: 3 — órfã, vegetação, fora do limite)."
+      cases_hint="CAR cases (default: 3 — orphan, vegetation, outside the boundary)."
       ;;
     3)
       profile=smoke-territory
-      profile_desc="smoke-territory — municípios com geometria inválida"
+      profile_desc="smoke-territory — municipalities with invalid geometry"
       default_cases=1
-      cases_hint="Quantidade de municípios afetados (padrão: 1; exige ≥3 imóveis por município)."
+      cases_hint="Municipalities affected (default: 1; each needs at least 3 properties)."
       ;;
     4)
       profile=demo-misto
-      profile_desc="demo-misto — todos os defeitos dos perfis acima"
+      profile_desc="demo-misto — every defect from the profiles above"
       default_cases=10
-      cases_hint="Total de casos somados no mix (padrão: 10)."
+      cases_hint="Cases added together in the mix (default: 10)."
       ;;
-    *) warn "Perfil inválido."; return 1 ;;
+    *) warn "Invalid profile."; return 1 ;;
   esac
   echo ""
-  echo "  Selecionado: ${profile_desc}"
+  echo "  Selected: ${profile_desc}"
   echo "  ${cases_hint}"
-  echo "  A distribuição entre tipos de defeito mantém a proporção do perfil."
+  echo "  The split across defect types keeps the profile ratio."
   echo ""
   while true; do
-    ui_read_tty answer "Quantidade de casos" "$default_cases" || return 0
+    ui_read_tty answer "Number of cases" "$default_cases" || return 0
     if [[ "$answer" =~ ^[0-9]+$ ]] && (( answer > 0 )); then
       break
     fi
-    echo "  Informe um inteiro maior que zero."
+    echo "  Enter an integer greater than zero."
   done
   echo ""
-  echo "  Mesma semente e perfil → mesmos registros no manifest (defect_apply_log)."
+  echo "  The same seed and profile produce the same rows in the manifest (defect_apply_log)."
   echo ""
-  ui_read_tty seed "Semente" "${FAKE_SOURCE_SEED}" || return 0
+  ui_read_tty seed "Seed" "${FAKE_SOURCE_SEED}" || return 0
   ui_log_header
   "$MENU_BIN/inject-fake-defects.sh" --profile "$profile" --seed "$seed" --cases "$answer"
 }
@@ -206,46 +207,46 @@ adopter_config_menu() {
 
 teardown_menu() {
   local answer
-  ui_subheader "Gerenciar infraestrutura"
-  echo "  [1] Parar container (mantém volume Postgres)"
-  echo "  [2] Parar e apagar volume (banco zerado)"
-  echo "  [0] Voltar"
+  ui_subheader "Manage infrastructure"
+  echo "  [1] Stop container (keep the Postgres volume)"
+  echo "  [2] Stop and delete the volume (empty database)"
+  echo "  [0] Back"
   echo ""
   while true; do
-    if ! ui_read_tty answer "Escolha (0=voltar, 1 ou 2)" ""; then
-      warn "Entrada cancelada."
+    if ! ui_read_tty answer "Choice (0=back, 1 or 2)" ""; then
+      warn "Input cancelled."
       return 0
     fi
     case "$answer" in
       0) return 0 ;;
       1|2) break ;;
-      "") echo "  Informe 0, 1 ou 2." ;;
-      *) echo "  Opcao invalida: ${answer}" ;;
+      "") echo "  Enter 0, 1, or 2." ;;
+      *) echo "  Invalid option: ${answer}" ;;
     esac
   done
   case "$answer" in
     1)
       echo ""
-      echo "  O container sera parado; os dados no volume Postgres permanecem."
+      echo "  The container will stop; data in the Postgres volume stays."
       ;;
     2)
       echo ""
-      echo "  O volume Postgres sera apagado; rode a opcao 1 do menu para recriar o banco."
+      echo "  The Postgres volume will be deleted; run menu option 1 to recreate the database."
       ;;
   esac
-  if ! ui_yes_no_default_s "Confirmar"; then
-    echo "  Cancelado."
+  if ! ui_yes_no_default_s "Confirm"; then
+    echo "  Cancelled."
     return 0
   fi
   ui_log_header
   if [[ "$answer" == 2 ]]; then
     if ! "$MENU_BIN/teardown-fake-source.sh" --volumes --yes; then
-      warn "Falha ao parar o ambiente (veja LOG acima). Container pode ja estar parado."
+      warn "Failed to stop the environment (see LOG above). The container may already be stopped."
       return 1
     fi
   else
     if ! "$MENU_BIN/teardown-fake-source.sh" --yes; then
-      warn "Falha ao parar o ambiente (veja LOG acima)."
+      warn "Failed to stop the environment (see LOG above)."
       return 1
     fi
   fi
@@ -253,14 +254,14 @@ teardown_menu() {
 
 usage_cli() {
   cat <<EOF
-Uso: $(basename "$0")              menu interativo (padrão)
-     $(basename "$0") status       status do container e contagens
-     $(basename "$0") malhas       baixar malhas IBGE e subir Postgres
-     $(basename "$0") down         parar containers (ver bin/teardown-fake-source.sh --help)
-     $(basename "$0") adopter-config  gerar config/adopter/adopter-config.yaml
-     $(basename "$0") help         esta ajuda
+Usage: $(basename "$0")              interactive menu (default)
+       $(basename "$0") status       container status and row counts
+       $(basename "$0") malhas       download IBGE meshes and start Postgres
+       $(basename "$0") down         stop containers (see bin/teardown-fake-source.sh --help)
+       $(basename "$0") adopter-config  write config/adopter/adopter-config.yaml
+       $(basename "$0") help         this help
 
-Automação: use scripts em $MENU_BIN/ (flags documentadas em config/db/fake-source/README.md).
+Automation: use the scripts in $MENU_BIN/ (flags are documented in config/db/fake-source/README.md).
 EOF
 }
 
@@ -281,27 +282,27 @@ run_cli() {
       ;;
     help|-h|--help) usage_cli; exit 0 ;;
     "") ;;
-    *) fail "Comando desconhecido: $1. Rode sem argumentos para o menu ou: help" ;;
+    *) fail "Unknown command: $1. Run with no arguments for the menu, or: help" ;;
   esac
 }
 
 main_menu() {
-  [[ -t 0 ]] || fail "Menu interativo exige TTY. Use: $0 help ou chame bin/*.sh diretamente."
+  [[ -t 0 ]] || fail "The interactive menu requires a TTY. Use: $0 help, or call bin/*.sh directly."
   while true; do
     ui_main_header "$CONTAINER_NAME"
-    ui_menu_entry 1 "Inicializar ambiente" \
-      "Docker, PostgreSQL e malhas territoriais do IBGE"
-    ui_menu_entry 2 "Gerenciar imóveis (AOI)" \
-      "Criar, acrescentar ou atualizar registros"
-    ui_menu_entry 3 "Injetar defeitos" \
-      "Aplicar perfis de teste aos dados"
-    ui_menu_entry 4 "Consultar status" \
-      "Container, JDBC, malhas, imóveis, feições e defeitos"
-    ui_menu_entry 5 "Gerenciar infraestrutura" \
-      "Parar ambiente ou remover dados"
-    ui_menu_entry 6 "Gerar configuração DSP" \
-      "adopter-config.yaml (JDBC, municípios, feições ambientais)"
-    echo "  [0] Sair"
+    ui_menu_entry 1 "Initialize environment" \
+      "Docker, PostgreSQL, and IBGE territorial meshes"
+    ui_menu_entry 2 "Manage properties (AOI)" \
+      "Create, append, or update rows"
+    ui_menu_entry 3 "Inject defects" \
+      "Apply test profiles to the data"
+    ui_menu_entry 4 "Check status" \
+      "Container, JDBC, meshes, properties, features, and defects"
+    ui_menu_entry 5 "Manage infrastructure" \
+      "Stop the environment or remove data"
+    ui_menu_entry 6 "Generate DSP configuration" \
+      "adopter-config.yaml (JDBC, municipalities, environmental features)"
+    echo "  [0] Exit"
     echo ""
     ui_divider
     local choice
@@ -310,7 +311,7 @@ main_menu() {
       exit 0
     fi
     echo ""
-    # Submenus podem falhar (docker, validação); não encerrar o shell do terminal.
+    # Submenus may fail (docker, validation); do not exit the terminal shell.
     set +e
     case "$choice" in
       1) run_init; ui_press_enter ;;
@@ -319,8 +320,8 @@ main_menu() {
       4) show_status; ui_press_enter ;;
       5) teardown_menu; ui_press_enter ;;
       6) adopter_config_menu; ui_press_enter ;;
-      0|q|Q) set -e; echo "Até logo."; exit 0 ;;
-      *) warn "Opção inválida."; ui_press_enter "ENTER para continuar..." ;;
+      0|q|Q) set -e; echo "Goodbye."; exit 0 ;;
+      *) warn "Invalid option."; ui_press_enter "Press ENTER to continue..." ;;
     esac
     set -e
   done

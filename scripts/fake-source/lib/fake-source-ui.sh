@@ -1,4 +1,4 @@
-# Terminal UI helpers for fake-brasil.sh (texto simples, sem caixas).
+# Terminal UI helpers for fake-brasil.sh (plain text, no boxes).
 FAKE_SOURCE_UI_WIDTH="${FAKE_SOURCE_UI_WIDTH:-62}"
 
 ui_repeat() {
@@ -34,7 +34,7 @@ ui_fmt_duration_short() {
   fi
 }
 
-# Milissegundos para exibição humana (ms, s, min, h, d).
+# Milliseconds for human display (ms, s, min, h, d).
 ui_fmt_duration_ms() {
   local ms="${1%.*}"
   ms=$(( ms + 0 ))
@@ -104,7 +104,7 @@ ui_read_menu_choice() {
 }
 
 ui_press_enter() {
-  local msg="${1:-Pressione ENTER para retornar ao menu.}"
+  local msg="${1:-Press ENTER to return to the menu.}"
   local _="" tty="/dev/tty"
   echo ""
   if [[ -r "$tty" ]]; then
@@ -160,10 +160,10 @@ ui_trim_answer() {
   printf '%s' "$v"
 }
 
-# Leitura no terminal real (prompt e entrada em /dev/tty).
+# Read from the real terminal (prompt and input on /dev/tty).
 ui_read_tty() {
   local var_name="$1" prompt="$2" default="${3-}"
-  # Nome interno distinto: printf -v "$var_name" não pode colidir com local do caller (ex.: answer).
+  # Distinct internal name: printf -v "$var_name" must not clash with a caller local (e.g. answer).
   local _ui_line="" tty="/dev/tty"
   if [[ -r "$tty" ]]; then
     if [[ -n "$default" ]]; then
@@ -196,12 +196,12 @@ ui_yes_no_default_n() {
   ui_yes_no "$1" n
 }
 
-# ENTER confirma o default: s = Sim, n = Não.
+# ENTER accepts the default: s = yes, n = no.
 ui_yes_no() {
   local prompt="$1" default="${2:-s}" answer="" tty="/dev/tty" hint
   case "$default" in
-    s|S) hint="[S/n]" ;;
-    *) hint="[s/N]"; default=n ;;
+    s|S) hint="[Y/n]" ;;
+    *) hint="[y/N]"; default=n ;;
   esac
   while true; do
     if [[ -r "$tty" ]]; then
@@ -216,9 +216,9 @@ ui_yes_no() {
       return 1
     fi
     case "$answer" in
-      s|S|y|Y|sim) return 0 ;;
+      s|S|y|Y|sim|yes) return 0 ;;
       n|N|nao|não|no) return 1 ;;
-      *) echo "  Responda S ou n." ;;
+      *) echo "  Answer Y or n." ;;
     esac
   done
 }

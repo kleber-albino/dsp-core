@@ -75,6 +75,6 @@ AS $$
     )::geometry(Point, 4674);
 $$;
 
--- Removidas na limpeza da Fase A (amostras por método): finalize_geom, random_point_in.
+-- Dropped in the phase-A cleanup (per-method samples): finalize_geom, random_point_in.
 DROP FUNCTION IF EXISTS geo_sample.finalize_geom(geometry, geometry);
 DROP FUNCTION IF EXISTS geo_sample.random_point_in(geometry);
