@@ -5,6 +5,10 @@
 # To fill in this file step by step, run: ./config.sh
 # Wizard order: 1 database, 2 tables/layers, 3 application, 4 interface, 5 KPI configuration.
 # Quote strings only when YAML requires it (special characters). Numbers, booleans and null are not quoted.
+#
+# Fake Brasil JDBC source: copy from fake-brasil-adopter-config.template.yaml via
+# ./scripts/fake-source/fake-brasil.sh (menu 6) or bin/generate-fake-adopter-config.sh
+# then reapply with ./config.sh option 1.
 
 environment:
   # Source database connection used by the migration.

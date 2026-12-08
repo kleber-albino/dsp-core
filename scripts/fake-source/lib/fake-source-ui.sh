@@ -189,17 +189,34 @@ ui_read_tty() {
 }
 
 ui_yes_no_default_s() {
-  local prompt="$1" answer="" tty="/dev/tty"
+  ui_yes_no "$1" s
+}
+
+ui_yes_no_default_n() {
+  ui_yes_no "$1" n
+}
+
+# ENTER confirma o default: s = Sim, n = Não.
+ui_yes_no() {
+  local prompt="$1" default="${2:-s}" answer="" tty="/dev/tty" hint
+  case "$default" in
+    s|S) hint="[S/n]" ;;
+    *) hint="[s/N]"; default=n ;;
+  esac
   while true; do
     if [[ -r "$tty" ]]; then
-      printf '  > %s? [S/n]: ' "$prompt" >"$tty"
+      printf '  > %s? %s: ' "$prompt" "$hint" >"$tty"
       IFS= read -r answer <"$tty" || return 1
     else
-      IFS= read -r -p "  > ${prompt}? [S/n]: " answer || return 1
+      IFS= read -r -p "  > ${prompt}? ${hint}: " answer || return 1
     fi
     answer="$(ui_trim_answer "$answer")"
-    case "${answer:-s}" in
-      s|S|y|Y|sim|"") return 0 ;;
+    if [[ -z "$answer" ]]; then
+      [[ "$default" == s ]] && return 0
+      return 1
+    fi
+    case "$answer" in
+      s|S|y|Y|sim) return 0 ;;
       n|N|nao|não|no) return 1 ;;
       *) echo "  Responda S ou n." ;;
     esac

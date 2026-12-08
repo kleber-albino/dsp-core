@@ -19,9 +19,9 @@ Na raiz do `dsp-core`:
 
 O menu cobre malhas IBGE, carga AOI, injeção de defeitos, status JDBC e parar/remover Docker. Scripts com flags ficam em `scripts/fake-source/bin/` (CI e automação).
 
-Atalhos sem menu: `./scripts/fake-source/fake-brasil.sh malhas`, `./scripts/fake-source/fake-brasil.sh status`, `./scripts/fake-source/fake-brasil.sh down` (parar containers).
+Atalhos sem menu: `./scripts/fake-source/fake-brasil.sh malhas`, `./scripts/fake-source/fake-brasil.sh status`, `./scripts/fake-source/fake-brasil.sh down` (parar containers), `./scripts/fake-source/fake-brasil.sh adopter-config` (gerar YAML do DSP).
 
-Para apagar volumes Postgres (dados do banco, não o cache IBGE em `cache/`): `./scripts/fake-source/bin/teardown-fake-source.sh --all --volumes` ou menu opção **6**.
+Para apagar volumes Postgres (dados do banco, não o cache IBGE em `cache/`): `./scripts/fake-source/bin/teardown-fake-source.sh --all --volumes` ou menu opção **5**.
 
 ## Subir e carregar malhas
 
@@ -59,6 +59,29 @@ LIMIT 5;
 Aplicar views após recriar o volume: `docker exec -i dsp-source-fake-brasil psql -U fake_brasil -d fake_brasil_source -f - < config/db/fake-source/02_public_views_datagrip.sql`
 
 Variáveis opcionais: `FAKE_BRASIL_SOURCE_HOST_PORT`, `FAKE_BRASIL_SOURCE_DB`, `FAKE_BRASIL_SOURCE_USER`, `FAKE_BRASIL_SOURCE_PASSWORD`.
+
+## Configuração DSP (`adopter-config.yaml`)
+
+O gerador só grava `config/adopter/adopter-config.yaml`. **Não** chama `apply_adopter_config.py`. Depois rode `./config.sh` e escolha **1**.
+
+Ordem recomendada: malhas (menu **1**) → AOI (menu **2**, com ou sem vinculação municipal e com ou sem feições CAR) → gerar YAML (menu **6**, as mesmas escolhas) → `./config.sh` opção 1.
+
+```bash
+./scripts/fake-source/fake-brasil.sh adopter-config --guided
+./scripts/fake-source/bin/generate-fake-adopter-config.sh --jdbc docker --link-mun --car-layers --yes
+./scripts/fake-source/bin/generate-fake-adopter-config.sh --jdbc host --no-link-mun --no-car-layers --yes
+```
+
+| JDBC | URL gerada |
+|------|------------|
+| `docker` (padrão) | `jdbc:postgresql://dsp-source-fake-brasil:5432/fake_brasil_source` — jobs na `dsp_network` |
+| `host` | `jdbc:postgresql://localhost:20659/fake_brasil_source` — DataGrip ou processo no host |
+
+`--link-mun` (padrão) grava `territory_level_3_column: cd_mun` e `where_clause` com `cd_mun IN (SELECT cd_mun FROM geo.municipio)`. Só é válido se a carga AOI foi **com** vinculação municipal. `--no-link-mun` omite a coluna L3 (`1=1` na AOI); o DSP deriva o município pela geometria. Sem esse ajuste, o filtro municipal **zera** a migração quando o `cd_mun` é sintético.
+
+`--car-layers` inclui as três feições ambientais e `theme_count: 3`. `--no-car-layers` deixa `etl.layers: []` e `theme_count: 0`.
+
+Template versionado: `config/adopter/fake-brasil-adopter-config.template.yaml`. O YAML ativo continua no `.gitignore`.
 
 ## Rede
 

@@ -1,0 +1,241 @@
+# Template DSP para a fonte JDBC fake Brasil.
+# Gerado/ajustado via scripts/fake-source (menu opção 6 ou generate-fake-adopter-config.sh).
+# Edite o YAML ativo ou rode o gerador de novo. Não chame apply daqui: use ./config.sh opção 1.
+
+environment:
+  source_jdbc_url: jdbc:postgresql://dsp-source-fake-brasil:5432/fake_brasil_source
+  source_db_user: fake_brasil
+  source_db_password: fake_brasil
+  layer_srs:
+    territory_level_1: 4674
+    territory_level_2: 4674
+    territory_level_3: 4674
+    area_of_interest: 4674
+  object_storage:
+    endpoint: http://dsp-object-storage:8333
+    region: us-east-1
+    bucket: dsp-geo-files
+    access_key: dsp
+    secret_key: dsp-secret
+    path_style_access: true
+    generation_cron: 0 2 * * *
+etl:
+  level1:
+    source_table: geo.pais
+    primary_key: cd_pais
+    name_column: nm_pais
+    geometry_column: geom
+    created_at_column: dt_criacao
+    updated_at_column: dt_atualizacao
+    where_clause: 1=1
+  level2:
+    source_table: geo.unidade_federativa
+    primary_key: sigla_uf
+    parent_key: cd_pais
+    name_column: nm_uf
+    geometry_column: geom
+    created_at_column: dt_criacao
+    updated_at_column: dt_atualizacao
+    where_clause: 1=1
+  level3:
+    source_table: geo.municipio
+    primary_key: cd_mun
+    parent_key: sigla_uf
+    name_column: nm_mun
+    geometry_column: geom
+    created_at_column: dt_criacao
+    updated_at_column: dt_atualizacao
+    where_clause: 1=1
+  area_of_interest:
+    source_table: geo.limite_imovel
+    primary_key: cd_imovel
+    territory_level_3_column: cd_mun
+    geometry_column: geom
+    created_at_column: dt_criacao
+    updated_at_column: dt_atualizacao
+    area_column: area
+    additional_columns:
+    - nm_imovel
+    - status
+    where_clause: cd_mun IN (SELECT cd_mun FROM geo.municipio)
+  layers:
+  - source_table: geo.area_consolidada
+    primary_key: cd_feicao
+    parent_key: cd_imovel
+    geometry_column: geom
+    srid: 4674
+    created_at_column: dt_criacao
+    where_clause: cd_imovel IN (SELECT i.cd_imovel FROM geo.limite_imovel i JOIN geo.municipio m ON m.cd_mun = i.cd_mun)
+    layer_name: area_consolidada
+    display_name: Área consolidada
+    group_key: environmental_layers
+    active_default: false
+    color: '#CA8A04'
+    fill_color: '#FEF08A'
+  - source_table: geo.vegetacao_nativa
+    primary_key: cd_feicao
+    parent_key: cd_imovel
+    geometry_column: geom
+    srid: 4674
+    created_at_column: dt_criacao
+    where_clause: cd_imovel IN (SELECT i.cd_imovel FROM geo.limite_imovel i JOIN geo.municipio m ON m.cd_mun = i.cd_mun)
+    layer_name: vegetacao_nativa
+    display_name: Vegetação nativa
+    group_key: environmental_layers
+    active_default: false
+    color: '#15803D'
+    fill_color: '#BBF7D0'
+  - source_table: geo.rio
+    primary_key: cd_feicao
+    parent_key: cd_imovel
+    geometry_column: geom
+    srid: 4674
+    created_at_column: dt_criacao
+    where_clause: cd_imovel IN (SELECT i.cd_imovel FROM geo.limite_imovel i JOIN geo.municipio m ON m.cd_mun = i.cd_mun)
+    layer_name: rio
+    display_name: Rio
+    group_key: environmental_layers
+    active_default: false
+    color: '#2563EB'
+    fill_color: '#BFDBFE'
+  parallelization:
+    level1:
+      thread_pool_size: 1
+      chunk_size: 1
+      page_size: 1000
+    level2:
+      thread_pool_size: 4
+      chunk_size: 1
+      page_size: 1000
+    level3:
+      thread_pool_size: 4
+      chunk_size: 100
+      page_size: 1000
+    area_of_interest:
+      thread_pool_size: 1
+      chunk_size: 100
+      page_size: 1000
+installation:
+  kpis:
+    theme_count: 3
+    area_of_interest:
+      label: Imóveis
+      unit_of_measurement: un.
+      optional_label: ha
+      accent_color: '#d3e500'
+    theme_1:
+      layer: area_consolidada
+      label: Área consolidada
+      unit_of_measurement: ha
+      accent_color: '#CA8A04'
+    theme_2:
+      layer: vegetacao_nativa
+      label: Vegetação nativa
+      unit_of_measurement: ha
+      accent_color: '#15803D'
+    theme_3:
+      layer: rio
+      label: Rio
+      unit_of_measurement: ha
+      accent_color: '#2563EB'
+    theme_4:
+      layer: null
+      label: Theme 4
+      unit_of_measurement: m²
+      accent_color: '#8ce5b5'
+  area:
+    unit: ha
+    unit_label: ha
+  formats:
+    date: dd/MM/yyyy
+    date_time: dd/MM/yyyy HH:mm
+  hierarchy:
+    level1:
+      label: País
+      placeholder: Selecione o país
+    level2:
+      label: Estado
+      placeholder: Selecione o estado
+    level3:
+      label: Município
+      placeholder: Selecione o município
+  screens:
+    home_title: Consulta de imóveis
+    downloads_title: Download dos dados públicos
+    identifier:
+      label: Código do imóvel
+      placeholder: Informe o código do imóvel
+    detail:
+      section_title: Detalhe da consulta
+      area_of_interest_section_title: Dados do imóvel
+      registration_date_label: Data de cadastro
+      alteration_date_label: Data de alteração
+      latitude_label: Latitude
+      longitude_label: Longitude
+      area_label: Área
+      features_download_label: Baixar feições
+      fields:
+      - field: id
+        label: Código do imóvel
+      - field: nm_imovel
+        label: Nome
+      - field: status
+        label: Situação
+      - field: created_at
+        label: Data de cadastro
+      - field: updated_at
+        label: Data de alteração
+      - field: area
+        label: Área
+      - field: calculated.territory_level_2_name
+        label: Estado
+      - field: calculated.territory_level_3_name
+        label: Município
+      - field: calculated.latitude
+        label: Latitude
+      - field: calculated.longitude
+        label: Longitude
+    downloads:
+      theme:
+        label: Tema
+        placeholder: Todos os temas
+      level1_section_title: Selecione o país
+      level2_section_title: Opções do país selecionado
+      filter_by_title: 'Filtrar por:'
+map:
+  initial_view:
+    mode: territorial_bbox
+    latitude: null
+    longitude: null
+    zoom: null
+  group_names:
+    territorial_division: Divisão territorial
+    areas_of_interest: Imóveis
+    environmental_layers: Informações ambientais
+  layers:
+    level1:
+      name: País
+      active_default: false
+      color: '#9D174D'
+      fill_color: transparent
+    level2:
+      name: Estado
+      active_default: true
+      color: '#DB2777'
+      fill_color: transparent
+    level3:
+      name: Município
+      active_default: false
+      color: '#701A3A'
+      fill_color: transparent
+    area_of_interest:
+      name: Imóveis
+      active_default: true
+      color: '#F59E0B'
+      fill_color: '#FEF3C7'
+about:
+  enabled: false
+  banner_title: About
+  tabs:
+  - label: Overview
+    file: overview.md

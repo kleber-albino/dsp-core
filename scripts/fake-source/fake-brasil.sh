@@ -18,24 +18,102 @@ ui_hint() {
   echo "  $1"
 }
 
+status_count_line() {
+  local label="$1" n="${2:-?}"
+  if [[ "$n" =~ ^[0-9]+$ ]]; then
+    printf "  %-42s %10s\n" "$label" "$(ui_fmt_int "$n")"
+  else
+    printf "  %-42s %10s\n" "$label" "$n"
+  fi
+}
+
 show_status() {
+  local state ready=0 row pais uf mun aoi linked ac vn rio defects rest
   ui_subheader "Consultar status"
   if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-    echo "  Container ............... rodando (${CONTAINER_NAME})"
-    echo "  JDBC .................. $(pg_connection_string)"
-    if docker exec "$CONTAINER_NAME" pg_isready -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1; then
-      local mun imo
-      mun="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.municipio" 2>/dev/null || echo "?")"
-      imo="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.limite_imovel" 2>/dev/null || echo "?")"
-      echo ""
-      ui_divider
-      printf "  %-42s %10s\n" "Municípios" "$(ui_fmt_int "$mun")"
-      printf "  %-42s %10s\n" "Imóveis (AOI)" "$(ui_fmt_int "$imo")"
-      ui_divider
-    fi
+    state="rodando"
+  elif docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+    state="parado"
   else
-    echo "  Container ............... parado"
-    echo "  Use [1] Inicializar ambiente."
+    state="ausente"
+  fi
+  ui_summary_line "Container" "${CONTAINER_NAME} (${state})"
+  ui_summary_line "JDBC no host" "jdbc:postgresql://localhost:${HOST_PORT}/${DB_NAME}"
+  ui_summary_line "JDBC na rede Docker" "jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
+  ui_summary_line "Usuário" "${DB_USER}"
+  echo ""
+  if [[ "$state" != rodando ]]; then
+    echo "  Postgres não está no ar. Use [1] Inicializar ambiente."
+    echo ""
+    return 0
+  fi
+  if docker exec "$CONTAINER_NAME" pg_isready -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1; then
+    ready=1
+  fi
+  if [[ "$ready" != 1 ]]; then
+    echo "  Container no ar, mas o banco ainda não aceita conexão."
+    echo ""
+    return 0
+  fi
+  # query_to_xml evita o erro de parse quando a relação ainda não existe
+  # (defect_apply_log só nasce ao injetar defeitos). O FROM direto falha no
+  # planejamento, mesmo no ramo ELSE do CASE.
+  row="$(
+    psql_exec -t -A -c "
+WITH rels(ord, qualified, sql) AS (
+  VALUES
+    (1, 'geo.pais', 'SELECT count(*)::bigint AS c FROM geo.pais'),
+    (2, 'geo.unidade_federativa', 'SELECT count(*)::bigint AS c FROM geo.unidade_federativa'),
+    (3, 'geo.municipio', 'SELECT count(*)::bigint AS c FROM geo.municipio'),
+    (4, 'geo.limite_imovel', 'SELECT count(*)::bigint AS c FROM geo.limite_imovel'),
+    (5, 'geo.limite_imovel', \$\$SELECT count(*)::bigint AS c FROM geo.limite_imovel i JOIN geo.municipio m ON m.cd_mun = i.cd_mun\$\$),
+    (6, 'geo.area_consolidada', 'SELECT count(*)::bigint AS c FROM geo.area_consolidada'),
+    (7, 'geo.vegetacao_nativa', 'SELECT count(*)::bigint AS c FROM geo.vegetacao_nativa'),
+    (8, 'geo.rio', 'SELECT count(*)::bigint AS c FROM geo.rio'),
+    (9, 'geo_sample.defect_apply_log', 'SELECT count(*)::bigint AS c FROM geo_sample.defect_apply_log')
+)
+SELECT string_agg(
+  CASE
+    WHEN to_regclass(qualified) IS NULL
+      OR (ord = 5 AND to_regclass('geo.municipio') IS NULL) THEN '0'
+    ELSE (xpath('//c/text()', query_to_xml(sql, false, true, '')))[1]::text
+  END,
+  '|' ORDER BY ord
+)
+FROM rels
+" 2>/dev/null || true
+  )"
+  row="${row//$'\r'/}"
+  if [[ -z "$row" ]]; then
+    echo "  Não foi possível ler as tabelas. Rode [1] Inicializar ambiente."
+    echo ""
+    return 0
+  fi
+  IFS='|' read -r pais uf mun aoi linked ac vn rio defects rest <<<"$row"
+  ui_divider
+  echo "  Malhas territoriais"
+  status_count_line "Países" "$pais"
+  status_count_line "Unidades federativas" "$uf"
+  status_count_line "Municípios" "$mun"
+  echo ""
+  echo "  Imóveis (AOI)"
+  status_count_line "Total" "$aoi"
+  status_count_line "Com município IBGE" "$linked"
+  echo ""
+  echo "  Feições ambientais"
+  status_count_line "Área consolidada" "$ac"
+  status_count_line "Vegetação nativa" "$vn"
+  status_count_line "Rio" "$rio"
+  echo ""
+  echo "  Defeitos"
+  status_count_line "Registros no log" "$defects"
+  ui_divider
+  if [[ "${mun:-0}" == 0 ]]; then
+    echo ""
+    echo "  Sem malhas. Use [1] Inicializar ambiente."
+  elif [[ "${aoi:-0}" == 0 ]]; then
+    echo ""
+    echo "  Sem imóveis. Use [2] Gerenciar imóveis (AOI)."
   fi
   echo ""
 }
@@ -122,6 +200,10 @@ inject_menu() {
   "$MENU_BIN/inject-fake-defects.sh" --profile "$profile" --seed "$seed" --cases "$answer"
 }
 
+adopter_config_menu() {
+  "$MENU_BIN/generate-fake-adopter-config.sh" --guided
+}
+
 teardown_menu() {
   local answer
   ui_subheader "Gerenciar infraestrutura"
@@ -175,6 +257,7 @@ Uso: $(basename "$0")              menu interativo (padrão)
      $(basename "$0") status       status do container e contagens
      $(basename "$0") malhas       baixar malhas IBGE e subir Postgres
      $(basename "$0") down         parar containers (ver bin/teardown-fake-source.sh --help)
+     $(basename "$0") adopter-config  gerar config/adopter/adopter-config.yaml
      $(basename "$0") help         esta ajuda
 
 Automação: use scripts em $MENU_BIN/ (flags documentadas em config/db/fake-source/README.md).
@@ -191,6 +274,10 @@ run_cli() {
     down|parar|stop)
       shift
       exec "$MENU_BIN/teardown-fake-source.sh" "$@"
+      ;;
+    adopter-config|adopter)
+      shift
+      exec "$MENU_BIN/generate-fake-adopter-config.sh" "$@"
       ;;
     help|-h|--help) usage_cli; exit 0 ;;
     "") ;;
@@ -209,9 +296,11 @@ main_menu() {
     ui_menu_entry 3 "Injetar defeitos" \
       "Aplicar perfis de teste aos dados"
     ui_menu_entry 4 "Consultar status" \
-      "Estatísticas e informações de conexão"
+      "Container, JDBC, malhas, imóveis, feições e defeitos"
     ui_menu_entry 5 "Gerenciar infraestrutura" \
       "Parar ambiente ou remover dados"
+    ui_menu_entry 6 "Gerar configuração DSP" \
+      "adopter-config.yaml (JDBC, municípios, feições ambientais)"
     echo "  [0] Sair"
     echo ""
     ui_divider
@@ -229,6 +318,7 @@ main_menu() {
       3) inject_menu; ui_press_enter ;;
       4) show_status; ui_press_enter ;;
       5) teardown_menu; ui_press_enter ;;
+      6) adopter_config_menu; ui_press_enter ;;
       0|q|Q) set -e; echo "Até logo."; exit 0 ;;
       *) warn "Opção inválida."; ui_press_enter "ENTER para continuar..." ;;
     esac
