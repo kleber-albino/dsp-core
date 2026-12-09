@@ -1,7 +1,7 @@
 {
   "groups": [
     {
-      "name": "Divisão territorial",
+      "name": "Territorial division",
       "key": "dt",
       "toggle": {
         "active": "On",
@@ -13,7 +13,7 @@
           "layers": "dsp:territory-level-1",
           "format": "image/png",
           "transparent": true,
-          "name": "País",
+          "name": "Brazil",
           "activeDefault": false,
           "active": false,
           "key": "dt_l1",
@@ -22,7 +22,7 @@
             "inactive": "Off"
           },
           "style": {
-            "color": "#9D174D",
+            "color": "#000000",
             "fillColor": "transparent"
           }
         },
@@ -31,7 +31,7 @@
           "layers": "dsp:territory-level-2",
           "format": "image/png",
           "transparent": true,
-          "name": "Estado",
+          "name": "State",
           "activeDefault": true,
           "active": true,
           "key": "dt_l2",
@@ -40,7 +40,7 @@
             "inactive": "Off"
           },
           "style": {
-            "color": "#DB2777",
+            "color": "#000000",
             "fillColor": "transparent"
           }
         },
@@ -49,7 +49,7 @@
           "layers": "dsp:territory-level-3",
           "format": "image/png",
           "transparent": true,
-          "name": "Município",
+          "name": "Municipality",
           "activeDefault": false,
           "active": false,
           "key": "dt_l3",
@@ -58,14 +58,14 @@
             "inactive": "Off"
           },
           "style": {
-            "color": "#701A3A",
+            "color": "#000000",
             "fillColor": "transparent"
           }
         }
       ]
     },
     {
-      "name": "Imóveis",
+      "name": "Declared rural properties",
       "key": "ird",
       "toggle": {
         "active": "On",
@@ -77,7 +77,7 @@
           "layers": "dsp:area-of-interest",
           "format": "image/png",
           "transparent": true,
-          "name": "Imóveis",
+          "name": "Rural properties",
           "activeDefault": true,
           "active": true,
           "key": "ird_aoi",
@@ -86,15 +86,15 @@
             "inactive": "Off"
           },
           "style": {
-            "color": "#F59E0B",
-            "fillColor": "#FEF3C7"
+            "color": "#ffff00",
+            "fillColor": "transparent"
           }
         }
       ]
     },
     {
-      "name": "Informações ambientais",
-      "key": "environmental_layers",
+      "name": "Declared watercourses",
+      "key": "feicoes_hidrografia",
       "toggle": {
         "active": "On",
         "inactive": "Off"
@@ -102,13 +102,73 @@
       "layers": [
         {
           "baseUrl": "http://localhost:8026/geoserver-exhibition/dsp/wms",
-          "layers": "dsp:area_consolidada",
+          "layers": "dsp:rio-ate-10",
           "format": "image/png",
           "transparent": true,
-          "name": "Área consolidada",
+          "name": "Natural watercourse up to 10 meters",
           "activeDefault": false,
           "active": false,
-          "key": "environmental_layers_area_consolidada",
+          "key": "feicoes_hidrografia_rio_ate_10",
+          "nativeName": "rio_ate_10",
+          "srs": "EPSG:4674",
+          "toggle": {
+            "active": "On",
+            "inactive": "Off"
+          },
+          "style": {
+            "color": "#A0DCF1",
+            "fillColor": "#A0DCF1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Declared Permanent Preservation Area",
+      "key": "feicoes_app",
+      "toggle": {
+        "active": "On",
+        "inactive": "Off"
+      },
+      "layers": [
+        {
+          "baseUrl": "http://localhost:8026/geoserver-exhibition/dsp/wms",
+          "layers": "dsp:app-rio-ate-10",
+          "format": "image/png",
+          "transparent": true,
+          "name": "Permanent Preservation Area of rivers up to 10 meters",
+          "activeDefault": false,
+          "active": false,
+          "key": "feicoes_app_app_rio_ate_10",
+          "nativeName": "app_rio_ate_10",
+          "srs": "EPSG:4674",
+          "toggle": {
+            "active": "On",
+            "inactive": "Off"
+          },
+          "style": {
+            "color": "#ffe11e",
+            "fillColor": "#ffe11e"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Declared land cover",
+      "key": "feicoes_cobertura_solo",
+      "toggle": {
+        "active": "On",
+        "inactive": "Off"
+      },
+      "layers": [
+        {
+          "baseUrl": "http://localhost:8026/geoserver-exhibition/dsp/wms",
+          "layers": "dsp:area-consolidada",
+          "format": "image/png",
+          "transparent": true,
+          "name": "Consolidated area",
+          "activeDefault": false,
+          "active": false,
+          "key": "feicoes_cobertura_solo_area_consolidada",
           "nativeName": "area_consolidada",
           "srs": "EPSG:4674",
           "toggle": {
@@ -116,19 +176,19 @@
             "inactive": "Off"
           },
           "style": {
-            "color": "#CA8A04",
-            "fillColor": "#FEF08A"
+            "color": "#DDDDDD",
+            "fillColor": "#DDDDDD"
           }
         },
         {
           "baseUrl": "http://localhost:8026/geoserver-exhibition/dsp/wms",
-          "layers": "dsp:vegetacao_nativa",
+          "layers": "dsp:vegetacao-nativa",
           "format": "image/png",
           "transparent": true,
-          "name": "Vegetação nativa",
+          "name": "Native vegetation remnant",
           "activeDefault": false,
           "active": false,
-          "key": "environmental_layers_vegetacao_nativa",
+          "key": "feicoes_cobertura_solo_vegetacao_nativa",
           "nativeName": "vegetacao_nativa",
           "srs": "EPSG:4674",
           "toggle": {
@@ -136,28 +196,38 @@
             "inactive": "Off"
           },
           "style": {
-            "color": "#15803D",
-            "fillColor": "#BBF7D0"
+            "color": "#099C3A",
+            "fillColor": "#40AE65"
           }
-        },
+        }
+      ]
+    },
+    {
+      "name": "Declared Legal Reserve",
+      "key": "feicoes_reserva_legal",
+      "toggle": {
+        "active": "On",
+        "inactive": "Off"
+      },
+      "layers": [
         {
           "baseUrl": "http://localhost:8026/geoserver-exhibition/dsp/wms",
-          "layers": "dsp:rio",
+          "layers": "dsp:arl-proposta",
           "format": "image/png",
           "transparent": true,
-          "name": "Rio",
+          "name": "Proposed Legal Reserve",
           "activeDefault": false,
           "active": false,
-          "key": "environmental_layers_rio",
-          "nativeName": "rio",
+          "key": "feicoes_reserva_legal_arl_proposta",
+          "nativeName": "arl_proposta",
           "srs": "EPSG:4674",
           "toggle": {
             "active": "On",
             "inactive": "Off"
           },
           "style": {
-            "color": "#2563EB",
-            "fillColor": "#BFDBFE"
+            "color": "#0b5417",
+            "fillColor": "#97cc7e"
           }
         }
       ]
