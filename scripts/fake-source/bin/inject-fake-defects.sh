@@ -516,7 +516,7 @@ for item in data.get("defects_applied", []):
 if not rows:
     sys.exit(0)
 print("")
-print("  Municípios afetados (geometria inválida):")
+print("  Municipalities affected (invalid geometry):")
 for m in rows:
     nm = m.get("nm_mun") or "—"
     print("    %s  %s  UF %s" % (m.get("cd_mun", "?"), nm, m.get("sigla_uf", "?")))
@@ -524,4 +524,4 @@ print("")
 '
 fi
 
-ok "Perfil $PROFILE aplicado (seed=$SEED). Manifest: $MANIFEST"
+ok "Profile $PROFILE applied (seed=$SEED). Manifest: $MANIFEST"

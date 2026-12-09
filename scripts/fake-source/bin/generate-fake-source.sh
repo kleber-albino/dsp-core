@@ -294,13 +294,13 @@ SQL
     echo ""
     ui_result_table3 "$(ui_fmt_int "$n_pais")" "$(ui_fmt_int "$n_uf")" "$(ui_fmt_int "$n_mun")"
     echo ""
-    ui_success_stamp "Ambiente inicializado com sucesso!"
+    ui_success_stamp "Environment initialized successfully!"
   else
     ok "Malhas carregadas."
     echo ""
     info "JDBC (host): jdbc:postgresql://localhost:${HOST_PORT}/${DB_NAME}"
     info "JDBC (rede dsp): jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
-    info "Usuário/senha: ${DB_USER} / ${DB_PASSWORD}"
+    info "User/password: ${DB_USER} / ${DB_PASSWORD}"
   fi
 }
 

@@ -26,7 +26,7 @@ ui_fmt_int() {
 ui_fmt_duration_short() {
   local seconds="${1%.*}"
   if (( seconds < 60 )); then
-    echo "~${seconds} segundos"
+    echo "~${seconds} seconds"
   elif (( seconds < 3600 )); then
     echo "~$(( seconds / 60 )) min $(( seconds % 60 )) s"
   else
@@ -68,9 +68,9 @@ ui_fmt_duration_ms() {
 
 ui_main_header() {
   local env_name="${1:-dsp-source-fake-brasil}"
-  echo "DSP CORE - Fonte de Dados Simulada"
-  echo "Brasil | PostgreSQL 16 + PostGIS 3.4"
-  echo "Ambiente: ${env_name}"
+  echo "DSP CORE - Simulated data source"
+  echo "Brazil | PostgreSQL 16 + PostGIS 3.4"
+  echo "Environment: ${env_name}"
   echo ""
 }
 
@@ -94,10 +94,10 @@ ui_divider() {
 ui_read_menu_choice() {
   local var_name="$1" tty="/dev/tty" answer=""
   if [[ -r "$tty" ]]; then
-    printf '> Selecione uma opcao: ' >"$tty"
+    printf '> Select an option: ' >"$tty"
     IFS= read -r answer <"$tty" || return 1
   else
-    printf '> Selecione uma opcao: '
+    printf '> Select an option: '
     IFS= read -r answer || return 1
   fi
   printf -v "$var_name" '%s' "$(ui_trim_answer "$answer")"
@@ -128,7 +128,7 @@ ui_success_stamp() {
 
 ui_result_table2() {
   local label1="$1" val1="$2" label2="$3" val2="$4"
-  echo "  RESULTADO"
+  echo "  RESULT"
   ui_divider | sed 's/^/  /'
   printf "  %s  %s\n" "$label1" "$val1"
   printf "  %s  %s\n" "$label2" "$val2"
@@ -136,11 +136,11 @@ ui_result_table2() {
 }
 
 ui_result_table3() {
-  echo "  RESULTADO"
+  echo "  RESULT"
   ui_divider | sed 's/^/  /'
-  printf "  Paises  %s\n" "$1"
-  printf "  Unidades federativas  %s\n" "$2"
-  printf "  Municipios  %s\n" "$3"
+  printf "  Countries  %s\n" "$1"
+  printf "  Federative units  %s\n" "$2"
+  printf "  Municipalities  %s\n" "$3"
   ui_divider | sed 's/^/  /'
 }
 
@@ -196,7 +196,7 @@ ui_yes_no_default_n() {
   ui_yes_no "$1" n
 }
 
-# ENTER accepts the default: s = yes, n = no.
+# ENTER accepts the default: s/y = yes, n = no.
 ui_yes_no() {
   local prompt="$1" default="${2:-s}" answer="" tty="/dev/tty" hint
   case "$default" in
@@ -225,6 +225,27 @@ ui_yes_no() {
 
 ui_summary_line() {
   printf "  %s: %s\n" "$1" "$2"
+}
+
+# Fake-source credentials and JDBC (lab). Uses fake-source-env.sh variables.
+ui_print_jdbc_info() {
+  local state="absent"
+  if docker ps --format '{{.Names}}' | grep -qx "${CONTAINER_NAME:-}"; then
+    state="running"
+  elif docker ps -a --format '{{.Names}}' | grep -qx "${CONTAINER_NAME:-}"; then
+    state="stopped"
+  fi
+  echo "  CONNECTION"
+  ui_divider
+  ui_summary_line "Container" "${CONTAINER_NAME} (${state})"
+  ui_summary_line "Database" "${DB_NAME}"
+  ui_summary_line "User" "${DB_USER}"
+  ui_summary_line "Password" "${DB_PASSWORD}"
+  ui_summary_line "Host port" "${HOST_PORT}"
+  ui_summary_line "JDBC on the host" "jdbc:postgresql://localhost:${HOST_PORT}/${DB_NAME}"
+  ui_summary_line "JDBC on the Docker network" "jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
+  ui_summary_line "psql" "docker exec -it ${CONTAINER_NAME} psql -U ${DB_USER} -d ${DB_NAME}"
+  echo ""
 }
 
 ui_bar_line() {

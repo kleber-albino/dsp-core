@@ -71,7 +71,7 @@ if [[ $ASSUME_YES -eq 0 ]]; then
   fi
   case "${answer:-n}" in
     s|S|y|Y|sim|yes) ;;
-    *) info "Cancelado."; exit 0 ;;
+    *) info "Cancelled."; exit 0 ;;
   esac
 fi
 

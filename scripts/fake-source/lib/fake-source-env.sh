@@ -38,10 +38,10 @@ pg_setseed_fraction() {
 
 ensure_fake_source_postgres() {
   if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-    fail "Container $CONTAINER_NAME não está rodando. Use o menu: malhas IBGE (opção 1)."
+    fail "Container $CONTAINER_NAME is not running. Use the menu: Initialize environment (option 1)."
   fi
   if ! docker exec "$CONTAINER_NAME" pg_isready -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1; then
-    fail "Postgres em $CONTAINER_NAME não está pronto."
+    fail "Postgres on $CONTAINER_NAME is not ready."
   fi
 }
 

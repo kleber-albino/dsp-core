@@ -28,21 +28,10 @@ status_count_line() {
 }
 
 show_status() {
-  local state ready=0 row pais uf mun aoi linked ac vn rio defects rest
+  local ready=0 row pais uf mun aoi linked ac vn rio defects rest
   ui_subheader "Check status"
-  if docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-    state="running"
-  elif docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
-    state="stopped"
-  else
-    state="absent"
-  fi
-  ui_summary_line "Container" "${CONTAINER_NAME} (${state})"
-  ui_summary_line "JDBC on the host" "jdbc:postgresql://localhost:${HOST_PORT}/${DB_NAME}"
-  ui_summary_line "JDBC on the Docker network" "jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
-  ui_summary_line "User" "${DB_USER}"
-  echo ""
-  if [[ "$state" != running ]]; then
+  ui_print_jdbc_info
+  if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
     echo "  Postgres is not up. Use [1] Initialize environment."
     echo ""
     return 0

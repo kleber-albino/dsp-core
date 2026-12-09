@@ -21,20 +21,20 @@ ENVIRONMENTAL=""
 
 usage() {
   cat <<EOF
-Uso: $(basename "$0") [opções]
+Usage: $(basename "$0") [options]
 
-Gera $OUTPUT_FILE para a fonte JDBC fake Brasil.
-Não chama apply_adopter_config.py. Depois rode ./config.sh e escolha 1.
+Writes $OUTPUT_FILE for the fake Brasil JDBC source.
+Does not call apply_adopter_config.py. Then run ./config.sh and choose 1.
 
-  --guided                 perguntas no terminal
-  --jdbc docker|host       docker = $CONTAINER_NAME:5432 (padrão)
+  --guided                 terminal prompts
+  --jdbc docker|host       docker = $CONTAINER_NAME:5432 (default)
                            host   = localhost:${HOST_PORT}
-  --link-mun               filtrar AOI por cd_mun em geo.municipio (padrão)
-  --no-link-mun            todos os imóveis; município deriva da geometria
-  --car-layers             etl.layers + KPIs das feições ambientais (padrão)
-  --no-car-layers          sem camadas ambientais / theme_count 0
-  --yes                    sobrescreve se o arquivo já existir
-  -h, --help               esta ajuda
+  --link-mun               filter AOI by cd_mun in geo.municipio (default)
+  --no-link-mun            all properties; municipality is derived from geometry
+  --car-layers             etl.layers + environmental feature KPIs (default)
+  --no-car-layers          no environmental layers / theme_count 0
+  --yes                    overwrite if the file already exists
+  -h, --help               this help
 EOF
 }
 
@@ -87,7 +87,7 @@ parse_args() {
       --yes) SKIP_CONFIRM=1; shift ;;
       --jdbc)
         JDBC="${2:-}"
-        [[ "$JDBC" == docker || "$JDBC" == host ]] || fail "--jdbc deve ser docker ou host"
+        [[ "$JDBC" == docker || "$JDBC" == host ]] || fail "--jdbc must be docker or host"
         shift 2
         ;;
       --link-mun) LINK_MUN=1; shift ;;
@@ -96,53 +96,53 @@ parse_args() {
       --no-car-layers) ENVIRONMENTAL=0; shift ;;
       --environmental-layers)
         ENVIRONMENTAL="${2:-}"
-        [[ "$ENVIRONMENTAL" == 0 || "$ENVIRONMENTAL" == 1 ]] || fail "--environmental-layers deve ser 0 ou 1"
+        [[ "$ENVIRONMENTAL" == 0 || "$ENVIRONMENTAL" == 1 ]] || fail "--environmental-layers must be 0 or 1"
         shift 2
         ;;
       -h|--help) usage; exit 0 ;;
-      *) fail "Opção desconhecida: $1" ;;
+      *) fail "Unknown option: $1" ;;
     esac
   done
 }
 
 guided_flow() {
   local answer
-  ui_subheader "Gerar configuração DSP"
-  echo "  Monta config/adopter/adopter-config.yaml para a fonte fake Brasil."
-  echo "  Depois rode ./config.sh e escolha 1 para propagar aos repositórios irmãos."
+  ui_subheader "Generate DSP configuration"
+  echo "  Builds config/adopter/adopter-config.yaml for the fake Brasil source."
+  echo "  Then run ./config.sh and choose 1 to propagate to sibling repositories."
   echo ""
 
   detect_source_counts
 
   ui_section_open "01" "JDBC"
-  ui_section_hint "[1] Rede Docker — jobs ETL na dsp_network (recomendado)"
-  ui_section_hint "[2] Host local — localhost:${HOST_PORT} (DataGrip / processos fora do Docker)"
+  ui_section_hint "[1] Docker network — ETL jobs on dsp_network (recommended)"
+  ui_section_hint "[2] Host — localhost:${HOST_PORT} (DataGrip / processes outside Docker)"
   echo ""
   ui_read_tty answer "JDBC" "1" || exit 0
   case "${answer:-1}" in
     1) JDBC=docker ;;
     2) JDBC=host ;;
-    *) fail "Opção JDBC inválida." ;;
+    *) fail "Invalid JDBC option." ;;
   esac
   echo ""
 
-  ui_section_open "02" "MUNICÍPIOS NA AOI"
-  ui_section_hint "Com filtro: só imóveis cujo cd_mun existe em geo.municipio."
-  ui_section_hint "Sem filtro: o ETL traz todos os imóveis; o município no mapa vem da geometria."
+  ui_section_open "02" "MUNICIPALITIES ON THE AOI"
+  ui_section_hint "With filter: only properties whose cd_mun exists in geo.municipio."
+  ui_section_hint "Without filter: ETL takes every property; municipality on the map comes from geometry."
   if container_running; then
-    echo "      Imóveis: ${DETECT_AOI}  com município IBGE: ${DETECT_LINKED}"
+    echo "      Properties: ${DETECT_AOI}  with IBGE municipality: ${DETECT_LINKED}"
   else
-    echo "      Container parado — sem evidência de vinculação municipal."
+    echo "      Container stopped — no evidence of municipality linking."
   fi
   echo ""
   if majority_linked; then
-    if ui_yes_no_default_s "Filtrar imóveis por município (cd_mun real)"; then
+    if ui_yes_no_default_s "Filter properties by municipality (real cd_mun)"; then
       LINK_MUN=1
     else
       LINK_MUN=0
     fi
   else
-    if ui_yes_no_default_n "Filtrar imóveis por município (cd_mun real)"; then
+    if ui_yes_no_default_n "Filter properties by municipality (real cd_mun)"; then
       LINK_MUN=1
     else
       LINK_MUN=0
@@ -150,23 +150,23 @@ guided_flow() {
   fi
   echo ""
 
-  ui_section_open "03" "FEIÇÕES AMBIENTAIS"
-  ui_section_hint "Área consolidada, vegetação nativa e rio (etl.layers e KPIs)."
+  ui_section_open "03" "ENVIRONMENTAL FEATURES"
+  ui_section_hint "Consolidated area, native vegetation, and river (etl.layers and KPIs)."
   if container_running; then
-    echo "      Feições em geo.area_consolidada: ${DETECT_CAR}"
+    echo "      Features in geo.area_consolidada: ${DETECT_CAR}"
   else
-    echo "      Container parado — sem evidência de feições CAR."
+    echo "      Container stopped — no evidence of CAR features."
   fi
   echo ""
   if [[ "${DETECT_CAR:-0}" -gt 0 ]]; then
-    if ui_yes_no_default_s "Incluir feições ambientais"; then
+    if ui_yes_no_default_s "Include environmental features"; then
       ENVIRONMENTAL=1
     else
       ENVIRONMENTAL=0
     fi
   else
-    echo "      Carga AOI sem CAR — YAML sem etl.layers se confirmar Não."
-    if ui_yes_no_default_n "Incluir feições ambientais"; then
+    echo "      AOI load without CAR — YAML with no etl.layers if you confirm No."
+    if ui_yes_no_default_n "Include environmental features"; then
       ENVIRONMENTAL=1
     else
       ENVIRONMENTAL=0
@@ -190,25 +190,25 @@ confirm_and_write() {
   LINK_MUN="${LINK_MUN:-1}"
   ENVIRONMENTAL="${ENVIRONMENTAL:-1}"
 
-  ui_subheader "Confirmar geração"
+  ui_subheader "Confirm generation"
   ui_summary_line "JDBC" "$(jdbc_label)"
-  ui_summary_line "Filtro municipal" "$([[ "$LINK_MUN" == 1 ]] && echo Sim || echo Nao)"
-  ui_summary_line "Feicoes ambientais" "$([[ "$ENVIRONMENTAL" == 1 ]] && echo Sim || echo Nao)"
-  ui_summary_line "Arquivo" "$OUTPUT_FILE"
+  ui_summary_line "Municipality filter" "$([[ "$LINK_MUN" == 1 ]] && echo Yes || echo No)"
+  ui_summary_line "Environmental features" "$([[ "$ENVIRONMENTAL" == 1 ]] && echo Yes || echo No)"
+  ui_summary_line "File" "$OUTPUT_FILE"
   echo ""
 
   if [[ -f "$OUTPUT_FILE" ]]; then
-    echo "  O arquivo já existe e será sobrescrito."
+    echo "  The file already exists and will be overwritten."
     echo ""
     if [[ "$SKIP_CONFIRM" != 1 ]]; then
-      if ! ui_yes_no_default_s "Sobrescrever"; then
-        echo "  Cancelado."
+      if ! ui_yes_no_default_s "Overwrite"; then
+        echo "  Cancelled."
         exit 0
       fi
     fi
   elif [[ "$GUIDED" == 1 && "$SKIP_CONFIRM" != 1 ]]; then
-    if ! ui_yes_no_default_s "Gerar arquivo"; then
-      echo "  Cancelado."
+    if ! ui_yes_no_default_s "Write file"; then
+      echo "  Cancelled."
       exit 0
     fi
   fi
@@ -217,7 +217,7 @@ confirm_and_write() {
 }
 
 run_render() {
-  [[ -f "$TEMPLATE_FILE" ]] || fail "Template não encontrado: $TEMPLATE_FILE"
+  [[ -f "$TEMPLATE_FILE" ]] || fail "Template not found: $TEMPLATE_FILE"
   ui_log_header
   python3 "$RENDER" \
     --template "$TEMPLATE_FILE" \
@@ -231,15 +231,15 @@ run_render() {
     --db-user "$DB_USER" \
     --db-password "$DB_PASSWORD"
   echo ""
-  echo "  Arquivo gravado: $OUTPUT_FILE"
-  echo "  Rode ./config.sh e opção 1 para propagar aos repositórios irmãos."
+  echo "  File written: $OUTPUT_FILE"
+  echo "  Run ./config.sh and option 1 to propagate to sibling repositories."
 }
 
 parse_args "$@"
-[[ -f "$TEMPLATE_FILE" ]] || fail "Template não encontrado: $TEMPLATE_FILE"
+[[ -f "$TEMPLATE_FILE" ]] || fail "Template not found: $TEMPLATE_FILE"
 
 if [[ "$GUIDED" == 1 ]]; then
-  [[ -t 0 ]] || fail "Modo --guided exige TTY."
+  [[ -t 0 ]] || fail "--guided requires a TTY."
   guided_flow
   exit 0
 fi

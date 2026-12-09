@@ -42,9 +42,9 @@ normalize_aoi_mode() {
 
 aoi_mode_label() {
   case "$1" in
-    create-replace) echo "Criar/Substituir" ;;
-    append) echo "Acrescentar" ;;
-    update) echo "Atualizar" ;;
+    create-replace) echo "Create/Replace" ;;
+    append) echo "Append" ;;
+    update) echo "Update" ;;
     *) echo "$1" ;;
   esac
 }
@@ -106,7 +106,7 @@ EOF
 show_time_estimate() {
   local seconds
   if [[ "$AOI_MODE" == update ]]; then
-    echo "Estimativa: ainda sem calibração fina no modo Atualizar; depende de --count e das feições."
+    echo "Estimate: no fine calibration yet in Update mode; depends on --count and features."
     return
   fi
   seconds="$(estimate_load_seconds "$AOI_COUNT" "$COMPLEX_PCT")"
@@ -202,13 +202,13 @@ read_yes_no() {
   local answer
   while true; do
     if ! read -e -r -p "${prompt} [${default}]: " answer; then
-      echo "Carga cancelada."
+      echo "Load cancelled."
       exit 0
     fi
     case "${answer:-$default}" in
       s|S|y|Y|sim|yes) return 0 ;;
       n|N|nao|não|no) return 1 ;;
-      *) echo "Responda s ou n." >&2 ;;
+      *) echo "Answer y or n." >&2 ;;
     esac
   done
 }
@@ -226,12 +226,12 @@ guided_print_estimate_disclaimer() {
     return
   fi
   cat <<'EOF'
-  * Tempo estimado: extrapolação de medições do desenvolvedor.
-    A curva usa sua quantidade e o percentual complexo informados; demais
-    parâmetros da referência: vértices 5.000-15.000, vinculação municipal
-    e feições complementares ligadas.
-    Moldes, vértices, etapas desligadas, disco/CPU e carga no Docker podem
-    mudar o tempo real de forma bem maior — trate como ordem de grandeza.
+  * Estimated time: extrapolation of developer measurements.
+    The curve uses the count and complex percent you entered; other
+    reference parameters: vertices 5,000-15,000, municipality linking
+    and complementary features on.
+    Molds, vertices, disabled stages, disk/CPU, and Docker load can
+    change wall time a lot — treat this as an order of magnitude.
 EOF
 }
 
@@ -251,31 +251,31 @@ print_guided_aoi_report() {
   done < <(psql_exec -t -A -F $'\t' -c \
     "SELECT status, count(*)::text FROM geo.limite_imovel GROUP BY status ORDER BY status")
 
-  ui_success_stamp "CARGA CONCLUIDA COM SUCESSO"
-  echo "  IMOVEIS    SIMPLES    COMPLEXOS    FALLBACKS"
+  ui_success_stamp "LOAD COMPLETED SUCCESSFULLY"
+  echo "  PROPERTIES SIMPLE    COMPLEX      FALLBACKS"
   printf "  %7s    %7s    %9s    %9s\n" \
     "$(ui_fmt_int "$total")" "$(ui_fmt_int "$simple")" \
     "$(ui_fmt_int "$COMPLEX_N")" "$(ui_fmt_int "$FALLBACK_N")"
   echo ""
 
-  echo "  DISTRIBUIÇÃO GEOMÉTRICA"
+  echo "  GEOMETRY MIX"
   ui_divider
-  ui_bar_line "Simples" "$simple" "$total"
-  ui_bar_line "Complexos" "$COMPLEX_N" "$total"
+  ui_bar_line "Simple" "$simple" "$total"
+  ui_bar_line "Complex" "$COMPLEX_N" "$total"
   echo ""
 
-  echo "  ESTATÍSTICAS DE VÉRTICES"
+  echo "  VERTEX STATS"
   ui_divider
-  ui_kv_line "Mínimo" "$(ui_fmt_int "$vert_min")"
-  ui_kv_line "Média" "$(ui_fmt_int "$vert_avg")"
-  ui_kv_line "Máximo" "$(ui_fmt_int "$vert_max")"
+  ui_kv_line "Minimum" "$(ui_fmt_int "$vert_min")"
+  ui_kv_line "Average" "$(ui_fmt_int "$vert_avg")"
+  ui_kv_line "Maximum" "$(ui_fmt_int "$vert_max")"
   if [[ "$COMPLEX_TEMPLATES" -gt 0 ]]; then
-    ui_kv_line "Moldes válidos" "${molds_ok}/${COMPLEX_TEMPLATES}"
+    ui_kv_line "Valid molds" "${molds_ok}/${COMPLEX_TEMPLATES}"
   fi
   echo ""
 
   if ((${#status_rows[@]} > 0)); then
-    echo "  SITUAÇÃO DOS IMÓVEIS"
+    echo "  PROPERTY STATUS"
     ui_divider
     local i
     for (( i = 0; i < ${#status_rows[@]}; i += 2 )); do
@@ -285,129 +285,181 @@ print_guided_aoi_report() {
   fi
 
   if [[ "$LINK_MUN" == 1 ]]; then
-    echo "  VINCULAÇÃO MUNICIPAL"
+    echo "  MUNICIPALITY LINK"
     ui_divider
-    ui_kv_line "Vinculados" "$(ui_fmt_int "${LINKED_N:-0}")"
-    ui_kv_line "Não vinculados" "$(ui_fmt_int "$(( total - ${LINKED_N:-0} ))")"
+    ui_kv_line "Linked" "$(ui_fmt_int "${LINKED_N:-0}")"
+    ui_kv_line "Not linked" "$(ui_fmt_int "$(( total - ${LINKED_N:-0} ))")"
     echo ""
   fi
 
   if [[ "$CAR_LAYERS" == 1 ]]; then
-    echo "  FEIÇÕES COMPLEMENTARES"
+    echo "  COMPLEMENTARY FEATURES"
     ui_divider
-    ui_kv_line "Área consolidada" "$(ui_fmt_int "${CAR_AC_N:-0}")"
-    ui_kv_line "Vegetação nativa" "$(ui_fmt_int "${CAR_VN_N:-0}")"
-    ui_kv_line "Rios" "$(ui_fmt_int "${CAR_RIO_N:-0}")"
+    ui_kv_line "Consolidated area" "$(ui_fmt_int "${CAR_AC_N:-0}")"
+    ui_kv_line "Native vegetation" "$(ui_fmt_int "${CAR_VN_N:-0}")"
+    ui_kv_line "Rivers" "$(ui_fmt_int "${CAR_RIO_N:-0}")"
     echo ""
   fi
 
-  echo "  DESEMPENHO POR ETAPA"
+  echo "  TIME PER STAGE"
   ui_divider
-  ui_timing_line "Funções auxiliares" "${TIMING_MS[helpers]:-0}"
-  ui_timing_line "Limpeza dos registros" "${TIMING_MS[truncate]:-0}"
-  ui_timing_line "Geração de imóveis" "${TIMING_MS[load]:-0}"
-  ui_timing_line "Vinculação municipal" "${TIMING_MS[link_mun]:-0}"
-  ui_timing_line "Feições complementares" "${TIMING_MS[car_layers]:-0}"
-  ui_timing_line "Índices espaciais" "${TIMING_MS[indexes]:-0}"
-  ui_timing_line "Relatório" "${TIMING_MS[report]:-0}"
+  ui_timing_line "Helper functions" "${TIMING_MS[helpers]:-0}"
+  ui_timing_line "Clear existing rows" "${TIMING_MS[truncate]:-0}"
+  ui_timing_line "Property generation" "${TIMING_MS[load]:-0}"
+  ui_timing_line "Municipality link" "${TIMING_MS[link_mun]:-0}"
+  ui_timing_line "Complementary features" "${TIMING_MS[car_layers]:-0}"
+  ui_timing_line "Spatial indexes" "${TIMING_MS[indexes]:-0}"
+  ui_timing_line "Report" "${TIMING_MS[report]:-0}"
   echo ""
 
   if [[ "$AOI_MODE" != update ]] && [[ "${EST_100K:-0}" != 0 ]]; then
     local proj_base_n="${ROWS_TOUCHED:-$AOI_COUNT}"
-    echo "  PROJEÇÃO DE DESEMPENHO"
+    echo "  PERFORMANCE PROJECTION"
     ui_divider
-    printf "  %-20s %s\n" "Quantidade" "Tempo estimado"
-    printf "  %-20s %s\n" "100.000" "$(format_span "$EST_100K")"
-    printf "  %-20s %s\n" "1.000.000" "$(format_span "$EST_1M")"
-    printf "  %-20s %s\n" "10.000.000" "$(format_span "$EST_10M")"
+    printf "  %-20s %s\n" "Count" "Estimated time"
+    printf "  %-20s %s\n" "100,000" "$(format_span "$EST_100K")"
+    printf "  %-20s %s\n" "1,000,000" "$(format_span "$EST_1M")"
+    printf "  %-20s %s\n" "10,000,000" "$(format_span "$EST_10M")"
     echo ""
-    echo "  Extrapolação desta carga ($(ui_fmt_int "$proj_base_n") imóveis, ${COMPLEX_PCT}% complexo):"
-    echo "  tempo fixo medido + (geração$([[ "$LINK_MUN" == 1 ]] && printf '%s' ', vinculação')$([[ "$CAR_LAYERS" == 1 ]] && printf '%s' ', feições CAR')) proporcional a N."
+    echo "  Extrapolation of this load ($(ui_fmt_int "$proj_base_n") properties, ${COMPLEX_PCT}% complex):"
+    echo "  measured fixed time + (generation$([[ "$LINK_MUN" == 1 ]] && printf '%s' ', link')$([[ "$CAR_LAYERS" == 1 ]] && printf '%s' ', CAR features')) scaled by N."
     echo ""
   fi
 
-  echo "  ARQUIVOS GERADOS"
+  echo "  GENERATED FILES"
   ui_divider
   echo "  OK ${MANIFEST#"$CORE_DIR"/}"
+  echo ""
+  ui_print_jdbc_info
+}
+
+# Snapshot of what is already in the source (guided UI). Empty if Postgres is down.
+print_guided_source_snapshot() {
+  local row mun aoi linked ac rest
+  if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+    echo "  Postgres is stopped. Use [1] Initialize environment before loading."
+    echo ""
+    return 0
+  fi
+  if ! docker exec "$CONTAINER_NAME" pg_isready -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1; then
+    echo "  The database is not accepting connections yet."
+    echo ""
+    return 0
+  fi
+  row="$(
+    psql_exec -t -A -c "
+WITH rels(ord, qualified, sql) AS (
+  VALUES
+    (1, 'geo.municipio', 'SELECT count(*)::bigint AS c FROM geo.municipio'),
+    (2, 'geo.limite_imovel', 'SELECT count(*)::bigint AS c FROM geo.limite_imovel'),
+    (3, 'geo.limite_imovel', \$\$SELECT count(*)::bigint AS c FROM geo.limite_imovel i JOIN geo.municipio m ON m.cd_mun = i.cd_mun\$\$),
+    (4, 'geo.area_consolidada', 'SELECT count(*)::bigint AS c FROM geo.area_consolidada')
+)
+SELECT string_agg(
+  CASE
+    WHEN to_regclass(qualified) IS NULL
+      OR (ord = 3 AND to_regclass('geo.municipio') IS NULL) THEN '0'
+    ELSE (xpath('//c/text()', query_to_xml(sql, false, true, '')))[1]::text
+  END,
+  '|' ORDER BY ord
+)
+FROM rels
+" 2>/dev/null || true
+  )"
+  row="${row//$'\r'/}"
+  if [[ -z "$row" ]]; then
+    echo "  Could not read the tables."
+    echo ""
+    return 0
+  fi
+  IFS='|' read -r mun aoi linked ac rest <<<"$row"
+  echo "  CURRENT DATA"
+  ui_divider
+  ui_summary_line "Municipalities" "$(ui_fmt_int "$mun")"
+  ui_summary_line "Properties (AOI)" "$(ui_fmt_int "$aoi")"
+  ui_summary_line "With an IBGE municipality" "$(ui_fmt_int "$linked")"
+  ui_summary_line "Consolidated area" "$(ui_fmt_int "$ac")"
   echo ""
 }
 
 # Guided load. Sets the same variables the flags set. Exits without loading on no.
 prompt_guided() {
   local answer est_sec est_human complex_approx
-  ui_subheader "Configurar carga de imóveis"
-  echo "  Pressione ENTER para utilizar os valores padrão [ ]."
+  ui_subheader "Configure property load"
+  ui_print_jdbc_info
+  print_guided_source_snapshot
+  echo "  Press ENTER to keep the default values [ ]."
   echo ""
 
-  ui_section_open "01" "MODO DE OPERAÇÃO"
-  ui_section_hint "[1] Criar/Substituir  Limpa e gera uma nova carga"
-  ui_section_hint "[2] Acrescentar      Preserva os registros existentes"
-  ui_section_hint "[3] Atualizar        Expande as geometrias em 15 m"
-  ui_read_tty answer "Modo" "1" || exit 0
+  ui_section_open "01" "OPERATION MODE"
+  ui_section_hint "[1] Create/Replace  Clears and generates a new load"
+  ui_section_hint "[2] Append          Keeps existing rows"
+  ui_section_hint "[3] Update          Expands geometries by 15 m"
+  ui_read_tty answer "Mode" "1" || exit 0
   case "$answer" in
     1) AOI_MODE=create-replace ;;
     2) AOI_MODE=append ;;
     3) AOI_MODE=update ;;
-    *) fail "Modo inválido: $answer" ;;
+    *) fail "Invalid mode: $answer" ;;
   esac
   echo ""
 
-  ui_section_open "02" "QUANTIDADE DE IMÓVEIS"
-  ui_section_hint "Cada imóvel representa uma área de interesse (AOI)."
+  ui_section_open "02" "PROPERTY COUNT"
+  ui_section_hint "Each property is an area of interest (AOI)."
   while true; do
-    ui_read_tty answer "Quantidade" "" || exit 0
+    ui_read_tty answer "Count" "" || exit 0
     if [[ "$answer" =~ ^[0-9]+$ ]] && (( answer > 0 )); then
       AOI_COUNT="$answer"
       break
     fi
-    echo "  Informe um inteiro maior que zero."
+    echo "  Enter an integer greater than zero."
   done
   echo ""
 
   if [[ "$AOI_MODE" != update ]]; then
-    ui_section_open "03" "COMPLEXIDADE GEOMÉTRICA"
-    ui_section_hint "Percentual de imóveis com contornos irregulares."
-    ui_section_hint "Os demais serão representados por círculos."
-    ui_read_tty answer "Percentual complexo" "10" || exit 0
+    ui_section_open "03" "GEOMETRY COMPLEXITY"
+    ui_section_hint "Percent of properties with irregular outlines."
+    ui_section_hint "The rest are represented as circles."
+    ui_read_tty answer "Complex percent" "10" || exit 0
     COMPLEX_PCT="${answer:-10}"
     echo ""
 
-    ui_section_open "04" "VÉRTICES"
-    ui_section_hint "Intervalo de vértices das geometrias complexas."
-    ui_section_hint "Quantidades maiores aumentam o custo de processamento."
-    ui_read_tty COMPLEX_MIN_VERTICES "Minimo" "5000" || exit 0
-    ui_read_tty COMPLEX_MAX_VERTICES "Maximo" "15000" || exit 0
+    ui_section_open "04" "VERTICES"
+    ui_section_hint "Vertex range for complex geometries."
+    ui_section_hint "Higher counts increase processing cost."
+    ui_read_tty COMPLEX_MIN_VERTICES "Minimum" "5000" || exit 0
+    ui_read_tty COMPLEX_MAX_VERTICES "Maximum" "15000" || exit 0
     echo ""
 
-    ui_section_open "05" "MOLDES GEOMÉTRICOS"
-    ui_section_hint "Quantidade de formas complexas reutilizáveis."
-    ui_section_hint "Utilize 0 para gerar uma forma única por imóvel."
-    ui_read_tty answer "Moldes" "100" || exit 0
+    ui_section_open "05" "GEOMETRY MOLDS"
+    ui_section_hint "How many reusable complex shapes to build."
+    ui_section_hint "Use 0 to generate a unique shape per property."
+    ui_read_tty answer "Molds" "100" || exit 0
     COMPLEX_TEMPLATES="${answer:-100}"
     echo ""
   fi
 
-  ui_section_open "06" "VINCULAÇÃO MUNICIPAL"
-  ui_section_hint "Associa cada imóvel ao município do seu centroide."
-  if ui_yes_no_default_s "Vincular município"; then
+  ui_section_open "06" "MUNICIPALITY LINK"
+  ui_section_hint "Assigns each property to the municipality of its centroid."
+  if ui_yes_no_default_s "Link municipality"; then
     LINK_MUN=1
   else
     LINK_MUN=0
   fi
   echo ""
 
-  ui_section_open "07" "FEIÇÕES COMPLEMENTARES"
-  ui_section_hint "Gera área consolidada, vegetação nativa e rios."
-  if ui_yes_no_default_s "Gerar feições"; then
+  ui_section_open "07" "COMPLEMENTARY FEATURES"
+  ui_section_hint "Generates consolidated area, native vegetation, and rivers."
+  if ui_yes_no_default_s "Generate features"; then
     CAR_LAYERS=1
   else
     CAR_LAYERS=0
   fi
   echo ""
 
-  ui_section_open "08" "REPRODUTIBILIDADE"
-  ui_section_hint "A semente permite reproduzir a mesma carga."
-  ui_read_tty answer "Semente" "${FAKE_SOURCE_SEED}" || exit 0
+  ui_section_open "08" "REPRODUCIBILITY"
+  ui_section_hint "The seed lets you reproduce the same load."
+  ui_read_tty answer "Seed" "${FAKE_SOURCE_SEED}" || exit 0
   if [[ -n "$answer" ]]; then
     FAKE_SOURCE_SEED="$answer"
   fi
@@ -418,27 +470,31 @@ prompt_guided() {
   if [[ -n "$est_sec" ]]; then
     est_human="$(ui_fmt_duration_short "$est_sec")"
   else
-    est_human="sem estimativa calibrada"
+    est_human="no calibrated estimate"
   fi
 
-  ui_subheader "Confirmar geracao"
-  echo "  CONFIGURACAO"
+  ui_subheader "Confirm load"
+  echo "  CONFIGURATION"
   ui_divider | sed 's/^/  /'
-  ui_summary_line "Modo de operacao" "$(aoi_mode_label "$AOI_MODE")"
-  ui_summary_line "Quantidade de imoveis" "$(ui_fmt_int "$AOI_COUNT")"
+  ui_summary_line "Operation mode" "$(aoi_mode_label "$AOI_MODE")"
+  ui_summary_line "Property count" "$(ui_fmt_int "$AOI_COUNT")"
   if [[ "$AOI_MODE" != update ]]; then
     complex_approx=$(( (AOI_COUNT * COMPLEX_PCT + 50) / 100 ))
-    ui_summary_line "Percentual complexo" \
-      "${COMPLEX_PCT}% - aprox. $(ui_fmt_int "$complex_approx") de $(ui_fmt_int "$AOI_COUNT") imóveis complexos"
-    ui_summary_line "Vertices minimos" "$(ui_fmt_int "$COMPLEX_MIN_VERTICES")"
-    ui_summary_line "Vertices maximos" "$(ui_fmt_int "$COMPLEX_MAX_VERTICES")"
-    ui_summary_line "Moldes geometricos" "$(ui_fmt_int "$COMPLEX_TEMPLATES")"
+    ui_summary_line "Complex percent" \
+      "${COMPLEX_PCT}% — about $(ui_fmt_int "$complex_approx") of $(ui_fmt_int "$AOI_COUNT") complex properties"
+    ui_summary_line "Minimum vertices" "$(ui_fmt_int "$COMPLEX_MIN_VERTICES")"
+    ui_summary_line "Maximum vertices" "$(ui_fmt_int "$COMPLEX_MAX_VERTICES")"
+    ui_summary_line "Geometry molds" "$(ui_fmt_int "$COMPLEX_TEMPLATES")"
   fi
-  ui_summary_line "Vinculacao municipal" "$([[ "$LINK_MUN" == 1 ]] && echo Sim || echo Nao)"
-  ui_summary_line "Feicoes complementares" "$([[ "$CAR_LAYERS" == 1 ]] && echo Sim || echo Nao)"
-  ui_summary_line "Semente" "$FAKE_SOURCE_SEED"
+  ui_summary_line "Municipality link" "$([[ "$LINK_MUN" == 1 ]] && echo Yes || echo No)"
+  ui_summary_line "Complementary features" "$([[ "$CAR_LAYERS" == 1 ]] && echo Yes || echo No)"
+  ui_summary_line "Seed" "$FAKE_SOURCE_SEED"
+  ui_summary_line "Database" "${DB_NAME}"
+  ui_summary_line "User / password" "${DB_USER} / ${DB_PASSWORD}"
+  ui_summary_line "JDBC on the host" "jdbc:postgresql://localhost:${HOST_PORT}/${DB_NAME}"
+  ui_summary_line "JDBC on Docker" "jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
   if [[ "$AOI_MODE" != update ]]; then
-    ui_summary_line "Tempo estimado" "${est_human}*"
+    ui_summary_line "Estimated time" "${est_human}*"
     ui_divider | sed 's/^/  /'
     echo ""
     guided_print_estimate_disclaimer
@@ -448,19 +504,19 @@ prompt_guided() {
     echo ""
   fi
   if [[ "$AOI_MODE" == create-replace ]]; then
-    echo "  ! ATENCAO"
-    echo "    Os imóveis existentes serão excluídos nesta operação."
+    echo "  ! WARNING"
+    echo "    Existing properties will be deleted in this operation."
     echo ""
   fi
-  if ! ui_yes_no_default_s "Confirmar geração"; then
-    echo "  Carga cancelada."
+  if ! ui_yes_no_default_s "Confirm load"; then
+    echo "  Load cancelled."
     exit 0
   fi
 }
 
 if [[ $# -eq 1 && "$1" == --guided ]]; then
   shift
-  [[ -t 0 ]] || fail "--guided exige terminal. Use: $FAKE_SOURCE_ROOT/fake-brasil.sh"
+  [[ -t 0 ]] || fail "--guided requires a TTY. Use: $FAKE_SOURCE_ROOT/fake-brasil.sh"
   GUIDED_UI=1
   # shellcheck source=../lib/fake-source-ui.sh
   source "$FAKE_SOURCE_ROOT/lib/fake-source-ui.sh"
@@ -584,9 +640,9 @@ EXISTING_ROWS="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.limite_imove
 EXISTING_ROWS="${EXISTING_ROWS//$'\n'/}"
 
 if [[ "$AOI_MODE" == update ]]; then
-  [[ "${EXISTING_ROWS:-0}" -gt 0 ]] || fail "Modo Atualizar: geo.limite_imovel está vazia."
+  [[ "${EXISTING_ROWS:-0}" -gt 0 ]] || fail "Update mode: geo.limite_imovel is empty."
   (( AOI_COUNT <= EXISTING_ROWS )) \
-    || fail "Modo Atualizar: --count $AOI_COUNT maior que os $EXISTING_ROWS imóveis existentes."
+    || fail "Update mode: --count $AOI_COUNT is greater than the $EXISTING_ROWS existing properties."
   SEQ_START=0
   SEQ_END=0
 elif [[ "$AOI_MODE" == append ]]; then
@@ -1205,11 +1261,11 @@ NOME_COR_N="$(count_words "$FAKE_SOURCE_DATA_DIR/cores.csv")"
   || fail "Name CSVs in $FAKE_SOURCE_DATA_DIR are empty"
 
 if [[ "$AOI_MODE" == update ]]; then
-  info "Atualizar ${AOI_COUNT} imóveis (seed=${FAKE_SOURCE_SEED}, expansão +15 m, link_mun=${LINK_MUN}, car_layers=${CAR_LAYERS})..."
+  info "Updating ${AOI_COUNT} properties (seed=${FAKE_SOURCE_SEED}, expand +15 m, link_mun=${LINK_MUN}, car_layers=${CAR_LAYERS})..."
   emit_update_sql | psql_exec
   ROWS_TOUCHED="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo_sample.aoi_touch_keys")"
   ROWS_TOUCHED="${ROWS_TOUCHED//$'\n'/}"
-  [[ "${ROWS_TOUCHED:-0}" -gt 0 ]] || fail "Modo Atualizar: nenhum imóvel foi atualizado (geometria inválida?)."
+  [[ "${ROWS_TOUCHED:-0}" -gt 0 ]] || fail "Update mode: no property was updated (invalid geometry?)."
   mark_stage "load"
 else
   info "Loading ${AOI_COUNT} properties (mode=${AOI_MODE}, seed=${FAKE_SOURCE_SEED}, batch=${BATCH_SIZE}, complex_pct=${COMPLEX_PCT}, complex_min_vertices=${COMPLEX_MIN_VERTICES}, complex_max_vertices=${COMPLEX_MAX_VERTICES}, complex_templates=${COMPLEX_TEMPLATES}, link_mun=${LINK_MUN}, car_layers=${CAR_LAYERS}, seq=${SEQ_START}..${SEQ_END})..."
