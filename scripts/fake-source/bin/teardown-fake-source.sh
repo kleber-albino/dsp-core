@@ -15,7 +15,7 @@ ASSUME_YES=0
 
 info() { echo "[INFO] $*"; }
 ok() { echo "[OK] $*"; }
-warn() { echo "[AVISO] $*" >&2; }
+warn() { echo "[WARN] $*" >&2; }
 
 usage() {
   cat <<EOF
@@ -26,8 +26,8 @@ Stops ${CONTAINER_NAME} (config/db/fake-source/docker-compose.yml, port ${HOST_P
   --volumes  Also remove named Postgres volume (${MAIN_VOLUME_NAME})
   --yes      Skip confirmation
 
-cache/ under fake-source is never deleted. Rede dsp_network is not removed.
-Recreate from scratch: opção 1 do menu ou generate-fake-source.sh after --volumes.
+cache/ under fake-source is never deleted. The dsp_network network is not removed.
+Recreate from scratch: menu option 1 or generate-fake-source.sh after --volumes.
 EOF
 }
 
@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
     --volumes|-v) WITH_VOLUMES=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
     --main|--all|--repro)
-      warn "Flag obsoleta ($1): reprodutibilidade removida; ignorada."
+      warn "Obsolete flag ($1): reproducibility was removed; ignored."
       shift
       ;;
     -h|--help) usage; exit 0 ;;
@@ -55,19 +55,19 @@ compose_down() {
 
 if [[ $ASSUME_YES -eq 0 ]]; then
   echo ""
-  echo "Parar ${CONTAINER_NAME}."
+  echo "Stop ${CONTAINER_NAME}."
   if [[ $WITH_VOLUMES -eq 1 ]]; then
-    echo "O volume Postgres sera apagado; malhas e AOI precisam da opcao 1 de novo."
+    echo "The Postgres volume will be deleted; meshes and AOI need menu option 1 again."
   else
-    echo "Volume Postgres e mantido; subir de novo preserva os dados."
+    echo "The Postgres volume is kept; starting again preserves the data."
   fi
   answer=""
   if [[ -r /dev/tty ]]; then
-    IFS= read -r -p "Continuar? [n]: " answer </dev/tty || exit 0
+    IFS= read -r -p "Continue? [n]: " answer </dev/tty || exit 0
   elif [[ -t 0 ]]; then
-    IFS= read -r -p "Continuar? [n]: " answer || exit 0
+    IFS= read -r -p "Continue? [n]: " answer || exit 0
   else
-    fail "Confirmacao interativa necessaria. Use --yes."
+    fail "Interactive confirmation required. Use --yes."
   fi
   case "${answer:-n}" in
     s|S|y|Y|sim|yes) ;;
@@ -78,7 +78,7 @@ fi
 compose_down
 
 if [[ $WITH_VOLUMES -eq 1 ]]; then
-  ok "Container parado; volume ${MAIN_VOLUME_NAME} removido se existia."
+  ok "Container stopped; volume ${MAIN_VOLUME_NAME} removed if it existed."
 else
-  ok "Container parado; volume mantido. Cache IBGE ainda em ${CACHE_DIR}/."
+  ok "Container stopped; volume kept. IBGE cache still in ${CACHE_DIR}/."
 fi

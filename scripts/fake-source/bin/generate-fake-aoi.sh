@@ -79,9 +79,9 @@ Usage: $(basename "$0") --count N [--mode M] [--seed S] [--batch-size N]
        [--car-layers | --no-car-layers]
 
 --mode: create-replace (default, alias replace) | append | update
-  create-replace — Criar/Substituir: truncates geo.limite_imovel and loads --count rows.
-  append — Acrescentar: inserts --count new rows after the current max cd_imovel.
-  update — Atualizar: picks --count existing rows (seeded), expands geom by 15 m, sets dt_atualizacao.
+  create-replace — Create/Replace: truncates geo.limite_imovel and loads --count rows.
+  append — Append: inserts --count new rows after the current max cd_imovel.
+  update — Update: picks --count existing rows (seeded), expands geom by 15 m, sets dt_atualizacao.
 
 Interactive prompts: --guided only (use scripts/fake-source/fake-brasil.sh). --count required on the flag path.
 
@@ -92,7 +92,7 @@ Invalid waved rows fall back to buffer.
 --no-link-mun keeps the synthetic municipality code.
 --car-layers adds AREA_CONSOLIDADA, VEGETACAO_NATIVA and a 10 m river.
 --no-car-layers skips those tables.
-Requires territorio (generate-fake-source.sh) and a running $CONTAINER_NAME.
+Requires the territorial meshes (generate-fake-source.sh) and a running $CONTAINER_NAME.
 
 Environment:
   FAKE_AOI_BATCH_SIZE, FAKE_AOI_GEOM_METHOD, FAKE_SOURCE_SEED (default 112233)
@@ -110,11 +110,11 @@ show_time_estimate() {
     return
   fi
   seconds="$(estimate_load_seconds "$AOI_COUNT" "$COMPLEX_PCT")"
-  echo "Estimativa: cerca de $(format_duration "$seconds")."
-  echo "Inclui 15 s fixos para gerar os 100 moldes, mais uma reta entre o restante medido"
-  echo "com 5.000 imóveis (9 s a 0% complexo e 4 min 12 s a 100%), proporcional à quantidade."
-  echo "Vale para os padrões: vértices 5.000–15.000, município e feições ligados."
-  echo "Mudar moldes, vértices ou etapas ligadas muda o tempo."
+  echo "Estimate: about $(format_duration "$seconds")."
+  echo "Includes 15 s fixed to build the 100 molds, plus a line through the remainder measured"
+  echo "with 5,000 properties (9 s at 0% complex and 4 min 12 s at 100%), scaled by count."
+  echo "Applies to the defaults: vertices 5,000–15,000, municipality and features on."
+  echo "Changing molds, vertices, or enabled stages changes the time."
 }
 
 # Wall-clock anchors for 5,000 properties with the default mix: vertices 5,000–15,000,
@@ -524,7 +524,7 @@ if [[ $# -eq 1 && "$1" == --guided ]]; then
   ok() { :; }
   prompt_guided
 elif [[ $# -eq 0 ]]; then
-  fail "Use $FAKE_SOURCE_ROOT/fake-brasil.sh menu interativo ou --count com flags. Veja --help."
+  fail "Use $FAKE_SOURCE_ROOT/fake-brasil.sh for the interactive menu, or --count with flags. See --help."
 fi
 
 while [[ $# -gt 0 ]]; do
@@ -601,10 +601,10 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 files = (
-    ("aoi_nome_terra", "nomes_de_terra.csv"),
-    ("aoi_nome_ave", "aves_do_brasil.csv"),
-    ("aoi_nome_adj", "adjetivos_positivos.csv"),
-    ("aoi_nome_cor", "cores.csv"),
+    ("aoi_nome_terra", "land_names.csv"),
+    ("aoi_nome_ave", "brazilian_birds.csv"),
+    ("aoi_nome_adj", "positive_adjectives.csv"),
+    ("aoi_nome_cor", "colors.csv"),
 )
 
 def quote(value):
@@ -654,13 +654,13 @@ elif [[ "$AOI_MODE" == append ]]; then
 else
   SEQ_START=1
   SEQ_END=$AOI_COUNT
-  info "Modo Criar/Substituir: truncating geo.limite_imovel..."
+  info "Create/Replace mode: truncating geo.limite_imovel..."
   psql_exec -c "TRUNCATE TABLE geo.limite_imovel;"
 fi
 ensure_limite_imovel_schema
 mark_stage "truncate"
 
-info "Modo $(aoi_mode_label "$AOI_MODE") (mode=$AOI_MODE); existentes=${EXISTING_ROWS:-0}; seq ${SEQ_START}..${SEQ_END}."
+info "$(aoi_mode_label "$AOI_MODE") (mode=$AOI_MODE); existing=${EXISTING_ROWS:-0}; seq ${SEQ_START}..${SEQ_END}."
 
 emit_load_sql() {
   cat <<SQL
@@ -890,7 +890,7 @@ built_rows AS (
         cd_imovel,
         cd_mun,
         terra.word || ' ' || ave.word || ' '
-            || upper(left(adj.word, 1)) || substr(adj.word, 2) || ' '
+            || adj.word || ' '
             || cor.word || ' '
             || lpad(
                 floor(geo_sample.seeded_fraction(imovel_seq, ${FAKE_SOURCE_SEED}, 'nm_n') * 100)::int::text,
@@ -1253,10 +1253,10 @@ print(line[start:end])
 count_words() {
   python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); print(sum(1 for line in p.read_text().splitlines()[1:] if line.strip()))' "$1"
 }
-NOME_TERRA_N="$(count_words "$FAKE_SOURCE_DATA_DIR/nomes_de_terra.csv")"
-NOME_AVE_N="$(count_words "$FAKE_SOURCE_DATA_DIR/aves_do_brasil.csv")"
-NOME_ADJ_N="$(count_words "$FAKE_SOURCE_DATA_DIR/adjetivos_positivos.csv")"
-NOME_COR_N="$(count_words "$FAKE_SOURCE_DATA_DIR/cores.csv")"
+NOME_TERRA_N="$(count_words "$FAKE_SOURCE_DATA_DIR/land_names.csv")"
+NOME_AVE_N="$(count_words "$FAKE_SOURCE_DATA_DIR/brazilian_birds.csv")"
+NOME_ADJ_N="$(count_words "$FAKE_SOURCE_DATA_DIR/positive_adjectives.csv")"
+NOME_COR_N="$(count_words "$FAKE_SOURCE_DATA_DIR/colors.csv")"
 (( NOME_TERRA_N > 0 && NOME_AVE_N > 0 && NOME_ADJ_N > 0 && NOME_COR_N > 0 )) \
   || fail "Name CSVs in $FAKE_SOURCE_DATA_DIR are empty"
 
@@ -1369,7 +1369,7 @@ END;
   fi
 else
   if [[ "${GUIDED_UI:-0}" != 1 ]]; then
-    info "Modo Atualizar: ${ROWS_TOUCHED} imóveis com geometria expandida em 15 m."
+    info "Update mode: ${ROWS_TOUCHED} properties with geometry expanded by 15 m."
   fi
 fi
 
@@ -1474,16 +1474,16 @@ if [[ "${GUIDED_UI:-0}" == 1 ]]; then
 else
   case "$AOI_MODE" in
     create-replace)
-      ok "modo Criar/Substituir: ${ROW_COUNT} linhas (pedido ${AOI_COUNT}; buffer=${BUFFER_N}, complex=${COMPLEX_N}, fallback=${FALLBACK_N}; link_mun=${LINK_MUN}, linked=${LINKED_N}; car_layers=${CAR_LAYERS}, consolidada=${CAR_AC_N}, vegetacao=${CAR_VN_N}, rio=${CAR_RIO_N})."
+      ok "Create/Replace: ${ROW_COUNT} rows (requested ${AOI_COUNT}; buffer=${BUFFER_N}, complex=${COMPLEX_N}, fallback=${FALLBACK_N}; link_mun=${LINK_MUN}, linked=${LINKED_N}; car_layers=${CAR_LAYERS}, consolidada=${CAR_AC_N}, vegetacao=${CAR_VN_N}, rio=${CAR_RIO_N})."
       if (( ROW_COUNT < AOI_COUNT )); then
         info "Warning: $(( AOI_COUNT - ROW_COUNT )) rows skipped (invalid or empty geometry)."
       fi
       ;;
     append)
-      ok "modo Acrescentar: +${ROWS_TOUCHED} novos (total ${ROW_COUNT}; seq ${SEQ_START}..${SEQ_END}; link_mun linked=${LINKED_N}; car consolidada=${CAR_AC_N})."
+      ok "Append: +${ROWS_TOUCHED} new (total ${ROW_COUNT}; seq ${SEQ_START}..${SEQ_END}; link_mun linked=${LINKED_N}; car consolidada=${CAR_AC_N})."
       ;;
     update)
-      ok "modo Atualizar: ${ROWS_TOUCHED} imóveis expandidos (+15 m; total ${ROW_COUNT}; link_mun linked=${LINKED_N}; car consolidada=${CAR_AC_N})."
+      ok "Update: ${ROWS_TOUCHED} properties expanded (+15 m; total ${ROW_COUNT}; link_mun linked=${LINKED_N}; car consolidada=${CAR_AC_N})."
       ;;
   esac
   ok "Manifest: $MANIFEST"

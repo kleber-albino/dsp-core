@@ -1,53 +1,53 @@
-# Fonte JDBC fake — Brasil (malhas IBGE)
+# Fake JDBC source — Brazil (IBGE meshes)
 
-PostGIS com hierarquia **L1/L2/L3** no schema `geo`, para testes de migração sem banco de produção.
+PostGIS with an **L1/L2/L3** hierarchy in schema `geo`, for migration tests without a production database.
 
-| Nível | Tabela | PK |
+| Level | Table | PK |
 |-------|--------|-----|
 | L1 | `geo.pais` | `cd_pais` (`BR`) |
-| L2 | `geo.unidade_federativa` | `sigla_uf` (ex.: `SP`, `RO`) |
-| L3 | `geo.municipio` | `cd_mun` (FK territorial: `sigla_uf`) |
-| AOI | `geo.limite_imovel` | `cd_imovel` (`{UF}-` + seq 12 dígitos) |
+| L2 | `geo.unidade_federativa` | `sigla_uf` (e.g. `SP`, `RO`) |
+| L3 | `geo.municipio` | `cd_mun` (territorial FK: `sigla_uf`) |
+| AOI | `geo.limite_imovel` | `cd_imovel` (`{UF}-` + 12-digit sequence) |
 
-## Menu (ponto único)
+## Menu (single entry point)
 
-Na raiz do `dsp-core`:
+From the `dsp-core` root:
 
 ```bash
 ./scripts/fake-source/fake-brasil.sh
 ```
 
-O menu cobre malhas IBGE, carga AOI, injeção de defeitos, status JDBC e parar/remover Docker. Scripts com flags ficam em `scripts/fake-source/bin/` (CI e automação).
+The menu covers IBGE meshes, AOI load, defect injection, JDBC status, and stopping/removing Docker. Flag-based scripts live in `scripts/fake-source/bin/` (CI and automation).
 
-Atalhos sem menu: `./scripts/fake-source/fake-brasil.sh malhas`, `./scripts/fake-source/fake-brasil.sh status`, `./scripts/fake-source/fake-brasil.sh down` (parar containers), `./scripts/fake-source/fake-brasil.sh adopter-config` (gerar YAML do DSP).
+Shortcuts without the menu: `./scripts/fake-source/fake-brasil.sh malhas`, `./scripts/fake-source/fake-brasil.sh status`, `./scripts/fake-source/fake-brasil.sh down` (stop containers), `./scripts/fake-source/fake-brasil.sh adopter-config` (write the DSP YAML).
 
-Para apagar volumes Postgres (dados do banco, não o cache IBGE em `cache/`): `./scripts/fake-source/bin/teardown-fake-source.sh --all --volumes` ou menu opção **5**.
+To delete Postgres volumes (database data, not the IBGE cache in `cache/`): `./scripts/fake-source/bin/teardown-fake-source.sh --volumes` or menu option **5**.
 
-## Subir e carregar malhas
+## Start and load meshes
 
-Equivalente à opção **1** do menu (ou `fake-brasil.sh malhas`):
+Same as menu option **1** (or `fake-brasil.sh malhas`):
 
 ```bash
 ./scripts/fake-source/bin/generate-fake-source.sh
 ```
 
-O script baixa [BR_Municipios_2025.zip](https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/malhas_municipais/municipio_2025/Brasil/BR_Municipios_2025.zip), importa com GDAL, monta `pais` / `unidade_federativa` / `municipio` e sobe o container na rede `dsp_network`.
+The script downloads [BR_Municipios_2025.zip](https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/malhas_municipais/municipio_2025/Brasil/BR_Municipios_2025.zip), imports with GDAL, builds `pais` / `unidade_federativa` / `municipio`, and starts the container on `dsp_network`.
 
 ## JDBC
 
-| Contexto | URL |
+| Context | URL |
 |----------|-----|
 | Host (DataGrip, psql) | `jdbc:postgresql://localhost:20659/fake_brasil_source` |
-| Container na `dsp_network` | `jdbc:postgresql://dsp-source-fake-brasil:5432/fake_brasil_source` |
+| Container on `dsp_network` | `jdbc:postgresql://dsp-source-fake-brasil:5432/fake_brasil_source` |
 
-Usuário/senha padrão: `fake_brasil` / `fake_brasil`.
+Default user/password: `fake_brasil` / `fake_brasil`.
 
 ### DataGrip
 
-1. Data source: **DSP - Fake Brasil JDBC (fonte ETL)** — host `localhost`, porta `20659`, database `fake_brasil_source`.
-2. Em **Schemas** (ou *Manage Shown Schemas*), marque `geo` e `geo_sample` além de `public`, depois **Refresh**.
-3. Views rápidas em `public` (sem geometria pesada na grade): `v_geo_municipio`, `v_geo_unidade_federativa`, `v_geo_pais`, `v_geo_limite_imovel`. Geometria completa: `geo.*`; telemetria de carga/defeitos em `geo_sample` (sem tabelas de amostra por método).
-4. Mapa de polígonos: o DataGrip não desenha mapa; exporte com SQL, por exemplo:
+1. Data source: **DSP - Fake Brasil JDBC (ETL source)** — host `localhost`, port `20659`, database `fake_brasil_source`.
+2. Under **Schemas** (or *Manage Shown Schemas*), enable `geo` and `geo_sample` as well as `public`, then **Refresh**.
+3. Fast views in `public` (no heavy geometry in the grid): `v_geo_municipio`, `v_geo_unidade_federativa`, `v_geo_pais`, `v_geo_limite_imovel`. Full geometry: `geo.*`; load/defect telemetry in `geo_sample` (no per-method sample tables).
+4. Polygon map: DataGrip does not draw a map; export with SQL, for example:
 
 ```sql
 SELECT cd_mun, nm_mun, ST_AsGeoJSON(geom) AS geojson
@@ -56,15 +56,15 @@ WHERE sigla_uf = 'SP'
 LIMIT 5;
 ```
 
-Aplicar views após recriar o volume: `docker exec -i dsp-source-fake-brasil psql -U fake_brasil -d fake_brasil_source -f - < config/db/fake-source/02_public_views_datagrip.sql`
+Apply views after recreating the volume: `docker exec -i dsp-source-fake-brasil psql -U fake_brasil -d fake_brasil_source -f - < config/db/fake-source/02_public_views_datagrip.sql`
 
-Variáveis opcionais: `FAKE_BRASIL_SOURCE_HOST_PORT`, `FAKE_BRASIL_SOURCE_DB`, `FAKE_BRASIL_SOURCE_USER`, `FAKE_BRASIL_SOURCE_PASSWORD`.
+Optional variables: `FAKE_BRASIL_SOURCE_HOST_PORT`, `FAKE_BRASIL_SOURCE_DB`, `FAKE_BRASIL_SOURCE_USER`, `FAKE_BRASIL_SOURCE_PASSWORD`.
 
-## Configuração DSP (`adopter-config.yaml`)
+## DSP configuration (`adopter-config.yaml`)
 
-O gerador só grava `config/adopter/adopter-config.yaml`. **Não** chama `apply_adopter_config.py`. Depois rode `./config.sh` e escolha **1**.
+The generator only writes `config/adopter/adopter-config.yaml`. It does **not** call `apply_adopter_config.py`. Then run `./config.sh` and choose **1**.
 
-Ordem recomendada: malhas (menu **1**) → AOI (menu **2**, com ou sem vinculação municipal e com ou sem feições CAR) → gerar YAML (menu **6**, as mesmas escolhas) → `./config.sh` opção 1.
+Recommended order: meshes (menu **1**) → AOI (menu **2**, with or without municipality linking and with or without CAR features) → generate YAML (menu **6**, same choices) → `./config.sh` option 1.
 
 ```bash
 ./scripts/fake-source/fake-brasil.sh adopter-config --guided
@@ -72,78 +72,78 @@ Ordem recomendada: malhas (menu **1**) → AOI (menu **2**, com ou sem vinculaç
 ./scripts/fake-source/bin/generate-fake-adopter-config.sh --jdbc host --no-link-mun --no-car-layers --yes
 ```
 
-| JDBC | URL gerada |
+| JDBC | Generated URL |
 |------|------------|
-| `docker` (padrão) | `jdbc:postgresql://dsp-source-fake-brasil:5432/fake_brasil_source` — jobs na `dsp_network` |
-| `host` | `jdbc:postgresql://localhost:20659/fake_brasil_source` — DataGrip ou processo no host |
+| `docker` (default) | `jdbc:postgresql://dsp-source-fake-brasil:5432/fake_brasil_source` — jobs on `dsp_network` |
+| `host` | `jdbc:postgresql://localhost:20659/fake_brasil_source` — DataGrip or a process on the host |
 
-`--link-mun` (padrão) grava `territory_level_3_column: cd_mun` e `where_clause` com `cd_mun IN (SELECT cd_mun FROM geo.municipio)`. Só é válido se a carga AOI foi **com** vinculação municipal. `--no-link-mun` omite a coluna L3 (`1=1` na AOI); o DSP deriva o município pela geometria. Sem esse ajuste, o filtro municipal **zera** a migração quando o `cd_mun` é sintético.
+`--link-mun` (default) writes `territory_level_3_column: cd_mun` and a `where_clause` with `cd_mun IN (SELECT cd_mun FROM geo.municipio)`. That is valid only after an AOI load **with** municipality linking. `--no-link-mun` omits the L3 column (`1=1` on the AOI); DSP derives the municipality from geometry. Without that change, the municipality filter **zeros** the migration when `cd_mun` is synthetic.
 
-`--car-layers` inclui as três feições ambientais e `theme_count: 3`. `--no-car-layers` deixa `etl.layers: []` e `theme_count: 0`.
+`--car-layers` includes the three environmental features and `theme_count: 3`. `--no-car-layers` leaves `etl.layers: []` and `theme_count: 0`.
 
-Template versionado: `config/adopter/fake-brasil-adopter-config.template.yaml`. O YAML ativo continua no `.gitignore`.
+Versioned template: `config/adopter/fake-brasil-adopter-config.template.yaml`. The active YAML stays in `.gitignore`.
 
-## Rede
+## Network
 
-O compose usa `dsp_network` como rede **externa**. Se ainda não existir:
+Compose uses `dsp_network` as an **external** network. If it does not exist yet:
 
 ```bash
 docker network create dsp_network
 ```
 
-(ou suba o stack principal do `dsp-core` uma vez.)
+(or start the main `dsp-core` stack once.)
 
-## AOI (`geo.limite_imovel`, método buffer)
+## AOI (`geo.limite_imovel`, buffer method)
 
-Malhas carregadas:
+Meshes must already be loaded.
 
-No menu (`fake-brasil.sh` → carga AOI) o assistente pergunta o **modo**, a quantidade e as demais escolhas. A estimativa de tempo (exceto no modo Atualizar) soma **15 s fixos** (geração dos 100 moldes) ao restante medido com 5.000 imóveis (24 s a 0% complexo e 4 min 27 s a 100% no total), proporcional à quantidade. Via `bin/generate-fake-aoi.sh`, `--count` é obrigatório; `--mode` padrão é `create-replace` (alias `replace`).
+In the menu (`fake-brasil.sh` → AOI load) the wizard asks for **mode**, count, and the other choices. The time estimate (except Update mode) adds a **fixed 15 s** (building the 100 molds) to the remainder measured with 5,000 properties (24 s at 0% complex and 4 min 27 s at 100% in total), scaled by count. With `bin/generate-fake-aoi.sh`, `--count` is required; `--mode` defaults to `create-replace` (alias `replace`).
 
-| Modo (`--mode`) | Nome | O que faz |
+| Mode (`--mode`) | Name | What it does |
 |-----------------|------|-----------|
-| `create-replace` | Criar/Substituir | Esvazia `geo.limite_imovel` e as feições CAR; gera `--count` imóveis do zero. |
-| `append` | Acrescentar | Mantém os existentes; insere `--count` novos (sequência após o maior `cd_imovel`). |
-| `update` | Atualizar | Sorteia `--count` imóveis (semente), expande a geometria em **15 m**, define `dt_atualizacao = now()`. |
+| `create-replace` | Create/Replace | Truncates `geo.limite_imovel` and CAR features; generates `--count` properties from scratch. |
+| `append` | Append | Keeps existing rows; inserts `--count` new ones (sequence after the largest `cd_imovel`). |
+| `update` | Update | Picks `--count` properties (seeded), expands geometry by **15 m**, sets `dt_atualizacao = now()`. |
 
-Um modo por execução. `--count` significa: total no Criar/Substituir; novos no Acrescentar; atualizados no Atualizar.
+One mode per run. `--count` means: total in Create/Replace; new rows in Append; updated rows in Update.
 
 ```bash
 ./scripts/fake-source/bin/generate-fake-aoi.sh --mode create-replace --count 10000
 ./scripts/fake-source/bin/generate-fake-aoi.sh --mode append --count 2000
 ./scripts/fake-source/bin/generate-fake-aoi.sh --mode update --count 500
-# sem feições do imóvel e sem moldes:
+# no property features and no molds:
 ./scripts/fake-source/bin/generate-fake-aoi.sh --mode create-replace --count 10000 --no-car-layers --complex-templates 0
 ```
 
-- **Geometria:** buffer (200–1 000 m) num ponto uniforme dentro do anel de 500 vértices de `config/db/seed/quickstart/01_territory_exhibition.sql`. O sorteio usa a caixa desse anel e descarta o ponto que cai fora. O círculo não é recortado na costa. Com `--complex-pct P`, essa fração (fixa pela semente) tenta um contorno em degraus: diâmetro 500 m–5 km, 0–6 espinhos. O contorno grosso fica em 80 vértices. O alvo sorteado, par, vai de `--complex-min-vertices` (padrão 5000) até `--complex-max-vertices` (padrão 15000) e o máximo é o teto gravado, inclusive o ponto que fecha o anel. O que sobra vira uma onda em cada reta: os cantos ficam no lugar e os pontos do meio oscilam para dentro e para fora, com amplitude pequena o bastante para a borda não dobrar sobre si mesma. Se o anel cruzar, a mesma onda é desenhada de novo com metade da altura e, ainda cruzando, com os vértices em cima da reta. Só se o contorno grosso também falhar é que volta a ser buffer, e só nesse caso o buffer é calculado. Com `--complex-templates N` (padrão 100), a carga desenha N moldes já com essa onda e só desloca uma cópia até o centro de cada imóvel complexo. `0` desenha cada imóvel sozinho.
-- **Exemplo:** `./scripts/fake-source/bin/generate-fake-aoi.sh --count 15000 --complex-pct 10 --complex-max-vertices 360`
-- **PK:** `QK-000000012345`. As duas letras são sorteadas pela semente (A–Z). `cd_mun` é o sequencial em 7 dígitos, não um código IBGE. Por padrão o centro do imóvel busca o município: `cd_mun` vira o código IBGE e as duas letras viram a sigla da UF. Centro fora de todos os municípios mantém o código sintético. `--no-link-mun` deixa o código sequencial.
-- **Exemplo sem município:** `./scripts/fake-source/bin/generate-fake-aoi.sh --count 15000 --no-link-mun`
-- **Nome:** `Fazenda Sabiá Exuberante Azul 42`. As palavras saem de `scripts/fake-source/data/` (terra, ave, adjetivo, cor) mais dois dígitos. A semente escolhe cada parte. O adjetivo entra com a inicial maiúscula. Nome repetido pode.
-- **Status:** `ATIVO` 70%, `PENDENTE` 15%, `SUSPENSO` 10%, `CANCELADO` 5%. A semente escolhe. Há índice em `status`.
-- **Feições do imóvel:** cada imóvel gera `geo.area_consolidada`, `geo.vegetacao_nativa` e `geo.rio`. O corte das áreas é a metade da caixa. O rio é o corredor de 10 m de largura que atravessa o imóvel e é cortado na borda, então não sai dele. Esse mesmo corredor sai das duas áreas. As camadas vêm ligadas. `--no-car-layers` desliga. O código da feição é o do imóvel com sufixo `-AC`, `-VN` ou `-RIO`.
-- **Datas:** `dt_criacao` aleatória nos últimos 5 anos; ~10 % com `dt_atualizacao` posterior.
-- **Índices:** `geom` (GiST), `cd_mun`, `status`, `dt_criacao`, `dt_atualizacao` (criados após a carga e, se pedida, após o vínculo com o município).
-- **Manifest:** `cache/run-manifest.json` (seed, contagens, duração e `timings_ms` de cada etapa). No fim o script imprime o tempo de helpers, truncate, carga, vínculo, índices e, dentro da carga, preparo do país, ponto, buffer e onda. Também projeta 100 mil, 1 milhão e 10 milhões com o mesmo percentual. Com `--link-mun`, grava `link_mun_count`.
+- **Geometry:** a buffer (200–1,000 m) around a uniform point inside the 500-vertex ring from `config/db/seed/quickstart/01_territory_exhibition.sql`. Sampling uses that ring’s box and discards points that fall outside. The circle is not clipped to the coast. With `--complex-pct P`, that seeded share tries a stepped outline: diameter 500 m–5 km, 0–6 spikes. The coarse outline has 80 vertices. The even target is drawn from `--complex-min-vertices` (default 5000) to `--complex-max-vertices` (default 15000); the maximum is the stored cap, including the closing vertex. The remainder becomes a wave on each edge: corners stay put and midpoints oscillate in and out, with amplitude small enough that the border does not fold on itself. If the ring self-intersects, the same wave is drawn again at half height, then with vertices on the straight edge. Only if the coarse outline also fails does it fall back to buffer, and only then is the buffer computed. With `--complex-templates N` (default 100), the load draws N molds already with that wave and only shifts a copy to each complex property center. `0` draws each property on its own.
+- **Example:** `./scripts/fake-source/bin/generate-fake-aoi.sh --count 15000 --complex-pct 10 --complex-max-vertices 360`
+- **PK:** `QK-000000012345`. The two letters are seeded (A–Z). `cd_mun` is a 7-digit sequence, not an IBGE code. By default the property centroid looks up the municipality: `cd_mun` becomes the IBGE code and the two letters become the UF acronym. A centroid outside every municipality keeps the synthetic code. `--no-link-mun` leaves the sequential code.
+- **Example without municipality:** `./scripts/fake-source/bin/generate-fake-aoi.sh --count 15000 --no-link-mun`
+- **Name:** `Fazenda Sabiá Exuberante Azul 42`. Words come from `scripts/fake-source/data/` (land, bird, adjective, color) plus two digits. The seed picks each part. Adjectives are capitalized in `positive_adjectives.csv`. Duplicate names are allowed.
+- **Status:** `ATIVO` 70%, `PENDENTE` 15%, `SUSPENSO` 10%, `CANCELADO` 5%. Seeded. There is an index on `status`.
+- **Property features:** each property generates `geo.area_consolidada`, `geo.vegetacao_nativa`, and `geo.rio`. Area split is half of the bounding box. The river is a 10 m corridor that crosses the property and is clipped to the boundary, so it does not leave it. That same corridor is cut out of both areas. Layers are on by default. `--no-car-layers` turns them off. The feature id is the property id plus `-AC`, `-VN`, or `-RIO`.
+- **Dates:** `dt_criacao` random in the last 5 years; ~10% with a later `dt_atualizacao`.
+- **Indexes:** `geom` (GiST), `cd_mun`, `status`, `dt_criacao`, `dt_atualizacao` (created after the load and, if requested, after the municipality link).
+- **Manifest:** `cache/run-manifest.json` (seed, counts, duration, and `timings_ms` per stage). At the end the script prints time for helpers, truncate, load, link, indexes, and, inside the load, country prep, point, buffer, and wave. It also projects 100 thousand, 1 million, and 10 million at the same percent. With `--link-mun`, it records `link_mun_count`.
 
-Variáveis: `FAKE_AOI_MODE` (padrão `create-replace`), `FAKE_AOI_BATCH_SIZE`, `FAKE_AOI_GEOM_METHOD` (só `buffer`), `FAKE_SOURCE_SEED` (padrão 112233), `FAKE_AOI_COMPLEX_PCT` (padrão 10), `FAKE_AOI_COMPLEX_MIN_VERTICES` (padrão 5000), `FAKE_AOI_COMPLEX_MAX_VERTICES` (padrão 15000), `FAKE_AOI_COMPLEX_TEMPLATES` (padrão 100), `FAKE_AOI_LINK_MUN` (padrão 1), `FAKE_AOI_CAR_LAYERS` (padrão 1). A quantidade não vem de variável: entra no menu ou em `--count`.
+Variables: `FAKE_AOI_MODE` (default `create-replace`), `FAKE_AOI_BATCH_SIZE`, `FAKE_AOI_GEOM_METHOD` (`buffer` only), `FAKE_SOURCE_SEED` (default 112233), `FAKE_AOI_COMPLEX_PCT` (default 10), `FAKE_AOI_COMPLEX_MIN_VERTICES` (default 5000), `FAKE_AOI_COMPLEX_MAX_VERTICES` (default 15000), `FAKE_AOI_COMPLEX_TEMPLATES` (default 100), `FAKE_AOI_LINK_MUN` (default 1), `FAKE_AOI_CAR_LAYERS` (default 1). Count is not an env var: it comes from the menu or `--count`.
 
-O manifest também grava `complex_count`, `complex_fallback_count` e `buffer_count`. A contagem por tipo fica em `geo_sample.aoi_load_stats`.
+The manifest also records `complex_count`, `complex_fallback_count`, and `buffer_count`. Counts by type live in `geo_sample.aoi_load_stats`.
 
-Recarregar só AOI do zero: modo **Criar/Substituir** (malhas IBGE intactas).
+Reload AOI from scratch: **Create/Replace** mode (IBGE meshes stay).
 
-### Catálogo de defeitos (laboratório)
+### Defect catalog (lab)
 
-Depois de uma carga **limpa** (`generate-fake-aoi.sh`), use `inject-fake-defects.sh` para aplicar um **perfil** de dados inválidos ou inconsistentes na fonte JDBC. Não altera o job de migração; serve para demos e testes manuais.
+After a **clean** load (`generate-fake-aoi.sh`), use `inject-fake-defects.sh` to apply a **profile** of invalid or inconsistent data on the JDBC source. It does not change the migration job; it is for demos and manual tests.
 
-Catálogo: [`defects/defects-catalog.json`](defects/defects-catalog.json). Manifest da última injeção: `cache/defect-run-manifest.json`.
+Catalog: [`defects/defects-catalog.json`](defects/defects-catalog.json). Last injection manifest: `cache/defect-run-manifest.json`.
 
-| Perfil | Conteúdo resumido |
+| Profile | Summary |
 |--------|-------------------|
-| `smoke-aoi` | 6 imóveis: 2× geom NULL, 1× EMPTY, 1× bowtie, 1× município órfão, 1× data invertida |
-| `smoke-car` | Feição órfã, vegetação removida, área consolidada deslocada (exige feições na carga) |
-| `smoke-territory` | 1 município com geometria inválida (≥3 imóveis vinculados) |
-| `demo-misto` | União dos três perfis acima |
+| `smoke-aoi` | 6 properties: 2× geom NULL, 1× EMPTY, 1× bowtie, 1× orphan municipality, 1× inverted date |
+| `smoke-car` | Orphan feature, vegetation removed, consolidated area shifted (requires features in the load) |
+| `smoke-territory` | 1 municipality with invalid geometry (≥3 linked properties) |
+| `demo-misto` | Union of the three profiles above |
 
 ```bash
 ./scripts/fake-source/bin/generate-fake-aoi.sh --mode create-replace --count 200
@@ -151,7 +151,7 @@ Catálogo: [`defects/defects-catalog.json`](defects/defects-catalog.json). Manif
 ./scripts/fake-source/bin/inject-fake-defects.sh --profile demo-misto --seed 112233
 ```
 
-**Verificação após `smoke-aoi`** (contagens esperadas com perfil aplicado uma vez sobre carga limpa):
+**Checks after `smoke-aoi`** (expected counts when the profile is applied once on a clean load):
 
 ```sql
 SELECT defect_id, count(*) FROM geo_sample.defect_apply_log GROUP BY 1 ORDER BY 1;
@@ -162,28 +162,28 @@ SELECT count(*) FROM geo.limite_imovel WHERE cd_mun = '9999999';       -- 1
 SELECT count(*) FROM geo.limite_imovel WHERE dt_atualizacao < dt_criacao;  -- 1
 ```
 
-Mesmo `--seed` e mesmo perfil → mesmos `cd_imovel` no manifest (`touched`).
+Same `--seed` and same profile → same `cd_imovel` values in the manifest (`touched`).
 
-**Voltar ao limpo:** Criar/Substituir na carga AOI. Se a malha territorial foi corrompida (`smoke-territory` / `demo-misto`), rode de novo a opção 1 do menu ou `bin/generate-fake-source.sh`.
+**Back to clean:** Create/Replace on the AOI load. If the territorial mesh was corrupted (`smoke-territory` / `demo-misto`), run menu option 1 again or `bin/generate-fake-source.sh`.
 
-Comportamento **esperado hoje** na migração AOI: o reader ignora geometria nula/vazia; falhas de infraestrutura (tabela inexistente) seguem o critério 4 do laboratório Japão.
+**Expected behavior today** in AOI migration: the reader skips null/empty geometry; infrastructure failures (missing table) follow criterion 4 of the Japan lab.
 
-Documentação do laboratório (repositório pai `dsp`): `banco-de-dados/japao/issue/criterio-defeitos-fonte-fake/README.md`.
+Lab docs (parent `dsp` repo): `banco-de-dados/japao/issue/criterio-defeitos-fonte-fake/README.md`.
 
-## Parar e remover Docker
+## Stop and remove Docker
 
-Compose: `docker-compose.yml` → container **`dsp-source-fake-brasil`**, porta **20659** (`FAKE_BRASIL_SOURCE_HOST_PORT`), volume **`fake_brasil_source_data`**.
+Compose: `docker-compose.yml` → container **`dsp-source-fake-brasil`**, port **20659** (`FAKE_BRASIL_SOURCE_HOST_PORT`), volume **`fake_brasil_source_data`**.
 
 ```bash
-# Parar, manter dados do Postgres
+# Stop, keep Postgres data
 ./scripts/fake-source/bin/teardown-fake-source.sh
 
-# Parar e apagar volume (próximo "malhas" recria banco vazio; ZIP em cache/ permanece)
+# Stop and delete the volume (the next "malhas" recreates an empty database; ZIP in cache/ stays)
 ./scripts/fake-source/bin/teardown-fake-source.sh --volumes --yes
 ```
 
-A rede **`dsp_network`** é externa ao compose e **não** é removida (stack DSP).
+The **`dsp_network`** network is external to this compose file and is **not** removed (DSP stack).
 
 ## Cache
 
-Arquivos baixados ficam em `cache/` (ignorado pelo git). O teardown **não** apaga `cache/`.
+Downloaded files live in `cache/` (gitignored). Teardown does **not** delete `cache/`.

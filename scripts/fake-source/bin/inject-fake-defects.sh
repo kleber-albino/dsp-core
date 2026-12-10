@@ -446,7 +446,7 @@ PY
 )"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
-  info "Dry run — nenhuma alteração no banco."
+  info "Dry run — no changes to the database."
 fi
 
 echo "$RESULT_JSON" | python3 -c "import json,sys; json.dump(json.load(sys.stdin), sys.stdout, indent=2, ensure_ascii=False)" >"${MANIFEST}.tmp"
@@ -501,7 +501,7 @@ PY
 
 ROWS_AFTER="$(psql_exec -t -A -c "SELECT count(*)::text FROM geo.limite_imovel")"
 ROWS_AFTER="${ROWS_AFTER//$'\n'/}"
-info "geo.limite_imovel: ${ROWS_BEFORE} → ${ROWS_AFTER} linhas (defeitos não removem linhas)."
+info "geo.limite_imovel: ${ROWS_BEFORE} → ${ROWS_AFTER} rows (defects do not delete rows)."
 
 if [[ "$DRY_RUN" -eq 0 ]]; then
   printf '%s' "$RESULT_JSON" | python3 -c '

@@ -4,73 +4,73 @@
     "aoi-geom-null": {
       "tables": ["geo.limite_imovel"],
       "severity": "high",
-      "description": "Geometria do imóvel passa a NULL.",
-      "revert": "Modo Criar/Substituir em generate-fake-aoi.sh ou corrigir a linha manualmente."
+      "description": "Property geometry is set to NULL.",
+      "revert": "Create/Replace in generate-fake-aoi.sh, or fix the row by hand."
     },
     "aoi-geom-empty": {
       "tables": ["geo.limite_imovel"],
       "severity": "high",
-      "description": "MULTIPOLYGON EMPTY no limite do imóvel.",
-      "revert": "Criar/Substituir na carga AOI."
+      "description": "MULTIPOLYGON EMPTY on the property boundary.",
+      "revert": "Create/Replace on the AOI load."
     },
     "aoi-geom-invalid": {
       "tables": ["geo.limite_imovel"],
       "severity": "high",
-      "description": "Anel auto-cruzado (bowtie) em EPSG:4674.",
-      "revert": "Criar/Substituir na carga AOI."
+      "description": "Self-intersecting ring (bowtie) in EPSG:4674.",
+      "revert": "Create/Replace on the AOI load."
     },
     "aoi-mun-orphan": {
       "tables": ["geo.limite_imovel"],
       "severity": "medium",
-      "description": "cd_mun inexistente em geo.municipio.",
-      "revert": "Corrigir cd_mun ou recarregar com link_mun."
+      "description": "cd_mun that does not exist in geo.municipio.",
+      "revert": "Fix cd_mun or reload with link_mun."
     },
     "aoi-dt-inverted": {
       "tables": ["geo.limite_imovel"],
       "severity": "medium",
-      "description": "dt_atualizacao anterior a dt_criacao.",
-      "revert": "Ajustar datas ou Criar/Substituir."
+      "description": "dt_atualizacao earlier than dt_criacao.",
+      "revert": "Fix dates or Create/Replace."
     },
     "aoi-status-unknown": {
       "tables": ["geo.limite_imovel"],
       "severity": "low",
-      "description": "status fora do conjunto ATIVO/PENDENTE/SUSPENSO/CANCELADO.",
-      "revert": "Corrigir status ou Criar/Substituir."
+      "description": "status outside ATIVO/PENDENTE/SUSPENSO/CANCELADO.",
+      "revert": "Fix status or Create/Replace."
     },
     "uf-sigla-mismatch": {
       "tables": ["geo.limite_imovel"],
       "severity": "medium",
-      "description": "Prefixo UF em cd_imovel não bate com a sigla do município vinculado.",
-      "revert": "Corrigir cd_imovel ou rodar link_mun de novo."
+      "description": "UF prefix on cd_imovel does not match the linked municipality acronym.",
+      "revert": "Fix cd_imovel or run link_mun again."
     },
     "car-orphan-feicao": {
       "tables": ["geo.area_consolidada"],
       "severity": "high",
-      "description": "Feição com cd_imovel sem pai em limite_imovel.",
-      "revert": "DELETE na feição ou Criar/Substituir com car_layers."
+      "description": "Feature whose cd_imovel has no parent in limite_imovel.",
+      "revert": "DELETE the feature or Create/Replace with car_layers."
     },
     "car-missing-vegetacao": {
       "tables": ["geo.vegetacao_nativa"],
       "severity": "medium",
-      "description": "Remove vegetacao_nativa de imóveis que ainda têm limite e outras feições.",
-      "revert": "Regenerar feições (Criar/Substituir ou atualizar CAR)."
+      "description": "Removes vegetacao_nativa from properties that still have a boundary and other features.",
+      "revert": "Regenerate features (Create/Replace or refresh CAR)."
     },
     "car-geom-outside-limit": {
       "tables": ["geo.area_consolidada"],
       "severity": "medium",
-      "description": "Parte da área consolidada deslocada para fora do limite do imóvel.",
-      "revert": "Criar/Substituir ou recalcular feição."
+      "description": "Part of the consolidated area shifted outside the property boundary.",
+      "revert": "Create/Replace or recompute the feature."
     },
     "mun-geom-invalid": {
       "tables": ["geo.municipio"],
       "severity": "high",
-      "description": "Geometria inválida (bowtie) em um município com pelo menos 3 imóveis vinculados na fonte (ideal ≥10).",
-      "revert": "generate-fake-source.sh (recarrega malhas IBGE)."
+      "description": "Invalid geometry (bowtie) on a municipality with at least 3 linked properties in the source (ideally ≥10).",
+      "revert": "generate-fake-source.sh (reloads IBGE meshes)."
     }
   },
   "profiles": {
     "smoke-aoi": {
-      "description": "Imóveis com geometria NULL, vazia, inválida (bowtie), município órfão e data invertida.",
+      "description": "Properties with NULL, empty, or invalid (bowtie) geometry, orphan municipality, and inverted date.",
       "defects": [
         { "id": "aoi-geom-null", "count": 2 },
         { "id": "aoi-geom-empty", "count": 1 },
@@ -80,7 +80,7 @@
       ]
     },
     "smoke-car": {
-      "description": "Feição órfã, vegetação ausente e polígono fora do limite.",
+      "description": "Orphan feature, missing vegetation, and polygon outside the boundary.",
       "defects": [
         { "id": "car-orphan-feicao", "count": 1 },
         { "id": "car-missing-vegetacao", "count": 1 },
@@ -89,11 +89,11 @@
       "requires_car_layers": true
     },
     "smoke-territory": {
-      "description": "Um município com geometria inválida (≥3 imóveis vinculados; ideal ≥10).",
+      "description": "One municipality with invalid geometry (≥3 linked properties; ideally ≥10).",
       "defects": [{ "id": "mun-geom-invalid", "count": 1 }]
     },
     "demo-misto": {
-      "description": "União dos perfis smoke-aoi, smoke-car e smoke-territory.",
+      "description": "Union of smoke-aoi, smoke-car, and smoke-territory.",
       "defects": [
         { "id": "aoi-geom-null", "count": 2 },
         { "id": "aoi-geom-empty", "count": 1 },

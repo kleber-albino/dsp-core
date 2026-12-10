@@ -43,7 +43,7 @@ ok() {
 fail() { echo -e "${RED}[ERRO]${NC} $*" >&2; exit 1; }
 
 require_cmd() {
-  command -v "$1" >/dev/null 2>&1 || fail "Comando obrigatório ausente: $1"
+  command -v "$1" >/dev/null 2>&1 || fail "Required command missing: $1"
 }
 
 cache_bind_path() {
@@ -60,7 +60,7 @@ run_ogr2ogr() {
     ogr2ogr "$@"
     return
   fi
-  info "ogr2ogr local não encontrado; usando imagem osgeo/gdal."
+  info "Local ogr2ogr not found; using the osgeo/gdal image."
   local -a args=("$@")
   local idx
   for idx in "${!args[@]}"; do
@@ -104,19 +104,19 @@ wait_for_postgres() {
   local attempt
   for attempt in $(seq 1 60); do
     if docker exec "$CONTAINER_NAME" pg_isready -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1; then
-      ok "Postgres pronto."
+      ok "Postgres is ready."
       return
     fi
     sleep 2
   done
-  fail "Timeout aguardando Postgres em $CONTAINER_NAME."
+  fail "Timed out waiting for Postgres on $CONTAINER_NAME."
 }
 
 find_shapefile() {
   local root="$1"
   local shp
   shp="$(find "$root" -type f -name '*.shp' | head -n 1)"
-  [[ -n "$shp" ]] || fail "Nenhum .shp encontrado em $root"
+  [[ -n "$shp" ]] || fail "No .shp found in $root"
   echo "$shp"
 }
 
@@ -146,7 +146,7 @@ pick_field() {
       return 0
     fi
   done
-  fail "Não foi possível localizar coluna entre: $* (shapefile: $shp)"
+  fail "Could not find a column among: $* (shapefile: $shp)"
 }
 
 main() {
@@ -157,11 +157,11 @@ main() {
   mkdir -p "$CACHE_DIR"
 
   if ! docker network inspect dsp_network >/dev/null 2>&1; then
-    info "Rede dsp_network ausente; criando."
+    info "dsp_network missing; creating it."
     docker network create dsp_network
   fi
 
-  info "Build e subida do compose fake-source (pode levar alguns minutos)..."
+  info "Building and starting the fake-source compose stack (may take a few minutes)..."
   if [[ "${FAKE_SOURCE_UI:-0}" == 1 ]]; then
     docker compose -f "$COMPOSE_DIR/docker-compose.yml" build --progress=plain
   else
@@ -173,11 +173,11 @@ main() {
 
   local zip_path="$CACHE_DIR/$ZIP_NAME"
   if [[ ! -f "$zip_path" ]]; then
-    info "Baixando $ZIP_URL ..."
+    info "Downloading $ZIP_URL ..."
     curl -fL --retry 3 --retry-delay 2 -o "$zip_path" "$ZIP_URL"
-    ok "Download concluído."
+    ok "Download complete."
   else
-    info "ZIP já em cache: $zip_path"
+    info "ZIP already in cache: $zip_path"
   fi
 
   local extract_dir="$CACHE_DIR/extracted"
@@ -208,19 +208,19 @@ main() {
     shp_ogr="$(cache_bind_path "$shp")"
   fi
 
-  info "Importando staging (EPSG:$SRID)..."
+  info "Importing staging (EPSG:$SRID)..."
   run_ogr2ogr -overwrite -f PostgreSQL "$pg_conn" "$shp_ogr" \
     -nln geo._staging_municipio \
     -nlt PROMOTE_TO_MULTI \
     -t_srs "EPSG:$SRID" \
     -lco GEOMETRY_NAME=geom
 
-  info "Montando geo.municipio, geo.unidade_federativa e geo.pais..."
+  info "Building geo.municipio, geo.unidade_federativa and geo.pais..."
   psql_exec <<SQL
 DO \$\$
 BEGIN
   IF to_regclass('geo._staging_municipio') IS NULL THEN
-    RAISE EXCEPTION 'Tabela geo._staging_municipio não encontrada após ogr2ogr';
+    RAISE EXCEPTION 'Table geo._staging_municipio not found after ogr2ogr';
   END IF;
 END \$\$;
 
@@ -296,10 +296,10 @@ SQL
     echo ""
     ui_success_stamp "Environment initialized successfully!"
   else
-    ok "Malhas carregadas."
+    ok "Meshes loaded."
     echo ""
     info "JDBC (host): jdbc:postgresql://localhost:${HOST_PORT}/${DB_NAME}"
-    info "JDBC (rede dsp): jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
+    info "JDBC (dsp network): jdbc:postgresql://${CONTAINER_NAME}:5432/${DB_NAME}"
     info "User/password: ${DB_USER} / ${DB_PASSWORD}"
   fi
 }

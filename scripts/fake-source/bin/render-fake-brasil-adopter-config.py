@@ -39,7 +39,7 @@ DISABLED_THEME = {
 def load_template(path: Path) -> dict[str, Any]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise SystemExit(f"Template inválido: {path}")
+        raise SystemExit(f"Invalid template: {path}")
     return data
 
 
@@ -127,7 +127,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     if not args.template.is_file():
-        print(f"Template não encontrado: {args.template}", file=sys.stderr)
+        print(f"Template not found: {args.template}", file=sys.stderr)
         raise SystemExit(1)
     config = render(
         load_template(args.template),
